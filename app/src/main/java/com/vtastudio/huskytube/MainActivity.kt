@@ -12,7 +12,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -21,12 +20,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -47,17 +44,23 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.6 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v1.7 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
  * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK.
  */
 class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
-    private lateinit var web: WebView              // trang đang lướt
-    private var mini: WebView? = null              // video đang thu nhỏ (trình phát mini)
+    private lateinit var web: BgWebView              // trang đang lướt
+    @Volatile private var mini: BgWebView? = null              // video đang thu nhỏ (trình phát mini)
     private lateinit var miniBox: FrameLayout
     private lateinit var miniBtns: View
+    private var miniRect = Rect()                  // khung video bên trong trang đang thu nhỏ
+    private var miniX = 0f
+    private var miniY = 0f
+    private var miniW = 0
+    private var stopped = false
+    private val events = ArrayDeque<String>()
     private lateinit var minBtn: TextView          // nút ⌄ thu nhỏ trên góc video
     private lateinit var chip: TextView            // nút AK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
@@ -79,7 +82,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.6"
+        const val VERSION = "1.7"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -144,6 +147,9 @@ class MainActivity : Activity() {
             { fullView == null && !fakeFull && mini == null },
             { minimize() })
         setContentView(root)
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) root.post { relayout() }
+        }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -154,7 +160,7 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun makeWeb(): WebView {
+    private fun makeWeb(): BgWebView {
         val w = BgWebView(this)
         with(w.settings) {
             javaScriptEnabled = true
@@ -268,12 +274,8 @@ class MainActivity : Activity() {
     private fun buildMiniBox(): FrameLayout {
         val box = FrameLayout(this).apply {
             visibility = View.GONE
-            elevation = dp(12).toFloat()
-            setBackgroundColor(Color.BLACK)
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(12).toFloat()) }
-            }
-            clipToOutline = true
+            // chỉ là lớp nút bấm trong suốt nằm trên hình video thu nhỏ
+            background = GradientDrawable().apply { setColor(Color.TRANSPARENT); setStroke(dp(1), 0x66888888) }
         }
         // lớp phủ trong suốt: chạm = mở lớn, kéo = di chuyển
         val cover = View(this)
@@ -281,12 +283,13 @@ class MainActivity : Activity() {
         var bx = 0f; var by = 0f; var sx = 0f; var sy = 0f; var moved = false
         cover.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; bx = box.x; by = box.y; moved = false }
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; bx = miniX; by = miniY; moved = false }
                 MotionEvent.ACTION_MOVE -> {
                     if (abs(e.rawX - sx) > dp(8) || abs(e.rawY - sy) > dp(8)) moved = true
                     if (moved) {
-                        box.x = (bx + e.rawX - sx).coerceIn(0f, (root.width - box.width).coerceAtLeast(0).toFloat())
-                        box.y = (by + e.rawY - sy).coerceIn(dp(24).toFloat(), (root.height - box.height).coerceAtLeast(dp(24)).toFloat())
+                        miniX = (bx + e.rawX - sx).coerceIn(0f, (root.width - box.width).coerceAtLeast(0).toFloat())
+                        miniY = (by + e.rawY - sy).coerceIn(dp(24).toFloat(), (root.height - box.height).coerceAtLeast(dp(24)).toFloat())
+                        applyMini()
                     }
                 }
                 MotionEvent.ACTION_UP -> if (!moved) expand()
@@ -310,31 +313,85 @@ class MainActivity : Activity() {
         return box
     }
 
-    private fun placeMini() {
-        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val w = (root.width * if (land) 0.35 else 0.55).roundToInt()
-        val ratio = if (videoW > 0) videoH.toFloat() / videoW else 9f / 16
-        val h = (w * ratio.coerceIn(0.4f, 1.78f)).roundToInt()
-        miniBox.layoutParams = FrameLayout.LayoutParams(w, h).apply { gravity = Gravity.TOP or Gravity.START }
-        miniBox.x = (root.width - w - dp(10)).toFloat()
-        miniBox.y = (root.height - h - dp(72)).toFloat()
+    private fun ev(m: String) {
+        events.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " app " + m)
+        if (events.size > 60) events.removeFirst()
     }
+
+    /** Cố định kích thước trang: cửa sổ có nhỏ lại thì YouTube cũng không thấy gì thay đổi. */
+    private fun freeze(w: BgWebView) {
+        if (w.width > 0 && w.layoutParams.width <= 0) w.layoutParams = FrameLayout.LayoutParams(w.width, w.height)
+    }
+
+    private fun unfreeze(w: BgWebView) {
+        w.scaleX = 1f; w.scaleY = 1f; w.translationX = 0f; w.translationY = 0f
+        w.clipBounds = null
+        w.layoutParams = FrameLayout.LayoutParams(-1, -1)
+    }
+
+    /** Phóng/thu riêng phần hình video [r] của trang vào khung (x, y, bw, bh) trên màn hình. */
+    private fun fit(w: BgWebView, r: Rect, x: Float, y: Float, bw: Int, bh: Int) {
+        if (r.width() <= 0 || r.height() <= 0) return
+        val k = minOf(bw.toFloat() / r.width(), bh.toFloat() / r.height())
+        w.pivotX = 0f; w.pivotY = 0f
+        w.scaleX = k; w.scaleY = k
+        w.translationX = x + (bw - r.width() * k) / 2 - r.left * k
+        w.translationY = y + (bh - r.height() * k) / 2 - r.top * k
+        w.clipBounds = r
+    }
+
+    private fun placeMini() {
+        val land = root.width > root.height
+        miniW = (root.width * if (land) 0.35 else 0.55).roundToInt()
+        val h = miniH()
+        miniX = (root.width - miniW - dp(10)).toFloat()
+        miniY = (root.height - h - dp(72)).toFloat()
+        applyMini()
+    }
+
+    private fun miniH() = if (miniRect.width() > 0) miniW * miniRect.height() / miniRect.width() else miniW * 9 / 16
+
+    private fun applyMini() {
+        val m = mini ?: return
+        if (inPip) return
+        val h = miniH()
+        fit(m, miniRect, miniX, miniY, miniW, h)
+        val lp = miniBox.layoutParams
+        if (lp.width != miniW || lp.height != h) miniBox.layoutParams = FrameLayout.LayoutParams(miniW, h)
+        miniBox.x = miniX; miniBox.y = miniY
+    }
+
+    /** Cửa sổ đổi kích thước (vào/ra cửa sổ nổi, xoay máy). */
+    private fun relayout() {
+        if (inPip) {
+            if (fullView != null) return
+            val m = mini
+            if (m != null) fit(m, miniRect, 0f, 0f, root.width, root.height)
+            else { freeze(web); fit(web, videoRect, 0f, 0f, root.width, root.height) }
+        } else if (mini != null) placeMini()
+    }
+
+    private fun raise() {
+        miniBox.bringToFront(); chip.bringToFront(); minBtn.bringToFront(); gestures.bringToFront()
+    }
+
+    private fun setBg(w: WebView, on: Boolean) =
+        w.evaluateJavascript("window.__vtaBg&&__vtaBg($on,$playing)", null)
 
     /** Thu nhỏ video đang xem xuống góc, quay lại trang trước để lướt tiếp. */
     fun minimize() {
         if (inPip || mini != null || !hasVideo()) return
+        ev("minimize playing=$playing")
         if (fakeFull) setFakeFull(false)
         val watch = web
         val list = watch.copyBackForwardList()
         val back = if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1).url else HOME
 
-        val wasPlaying = playing
-        watch.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
-        root.removeView(watch)
-        miniBox.addView(watch, 0, FrameLayout.LayoutParams(-1, -1))
-        watch.onResume(); watch.resumeTimers()
-        watch.evaluateJavascript("window.__vtaBig&&__vtaBig(true,true)", null)
-        if (wasPlaying) resumeSoon(watch)
+        // Trang đang phát giữ nguyên chỗ, không tháo ra: tháo ra gắn lại là YouTube dừng video.
+        setBg(watch, true)
+        freeze(watch)
+        watch.passive = true
+        miniRect = Rect(videoRect)
         mini = watch
         Player.target = WeakReference(watch)
 
@@ -344,40 +401,34 @@ class MainActivity : Activity() {
         videoRect = Rect()
 
         miniBox.visibility = View.VISIBLE
-        root.post { placeMini() }
-        miniBox.bringToFront(); chip.bringToFront(); gestures.bringToFront()
+        raise()
+        placeMini()
         updatePip()
     }
 
     /** Mở lớn video mini trở lại. */
     fun expand() {
         val m = mini ?: return
+        ev("expand")
         val old = web
         root.removeView(old)
         old.destroy()
-        miniBox.removeView(m)
         miniBox.visibility = View.GONE
-        val wasPlaying = playing
-        m.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
-        root.addView(m, 0, FrameLayout.LayoutParams(-1, -1))
-        m.onResume(); m.resumeTimers()
-        m.evaluateJavascript("window.__vtaBig&&__vtaBig(false,false)", null)
+        m.passive = false
+        unfreeze(m)
         web = m
         mini = null
-        if (wasPlaying) resumeSoon(m)
-        chip.bringToFront(); gestures.bringToFront()
-    }
-
-    /** Gắn WebView sang chỗ khác đôi khi làm video dừng → tự phát lại. */
-    private fun resumeSoon(w: WebView) {
-        for (ms in longArrayOf(250, 700, 1500, 3000))
-            main.postDelayed({ if (mini === w || web === w) w.evaluateJavascript("window.__vtaResume&&__vtaResume()", null) }, ms)
+        videoRect = Rect(miniRect)
+        setBg(m, false)
+        raise()
+        updatePip()
     }
 
     fun closeMini() {
         val m = mini ?: return
-        m.evaluateJavascript("__vtaPause()", null)
-        miniBox.removeView(m)
+        ev("closeMini")
+        m.evaluateJavascript("window.__vtaPause&&__vtaPause()", null)
+        root.removeView(m)
         miniBox.visibility = View.GONE
         mini = null
         main.postDelayed({ m.destroy() }, 300)
@@ -391,6 +442,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ev("resume")
+        if (!inPip && mini == null) { setBg(web, false); unfreeze(web) }
         web.onResume(); web.resumeTimers()
         Player.startService(this)
         if (Player.target?.get() == null) Player.target = WeakReference(pw())
@@ -399,23 +452,18 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        if (!inPip) {
-            pw().evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
-            keepPlaying()
-        }
+        ev("pause playing=$playing pip=$inPip")
+        setBg(pw(), true)
         updateKeepScreen()
     }
 
+    override fun onStart() { super.onStart(); stopped = false }
+
+    // Không dừng nhạc ở đây: tắt màn hình lúc đang có cửa sổ nổi cũng chạy vào hàm này.
     override fun onStop() {
         super.onStop()
-        val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-        if (inPip && screenOn) pw().evaluateJavascript("__vtaPause()", null)   // bấm X tắt cửa sổ nổi
-        else keepPlaying()
-    }
-
-    private fun keepPlaying() {
-        for (ms in longArrayOf(400, 1200, 2500, 5000))
-            main.postDelayed({ pw().evaluateJavascript("window.__vtaResume&&__vtaResume()", null) }, ms)
+        stopped = true
+        ev("stop pip=$inPip")
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -454,7 +502,6 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (mini != null && !inPip) root.post { placeMini() }
         if (inPip || fullView != null || mini != null) return
         val land = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (land && hasVideo() && prefs.getBoolean("rotate", true)) setFakeFull(true)
@@ -494,11 +541,14 @@ class MainActivity : Activity() {
     fun enterPip(): Boolean {
         if (Build.VERSION.SDK_INT < 26 || (!hasVideo() && mini == null)) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
+        setBg(pw(), true); if (fullView == null) freeze(pw() as BgWebView)
         return try { enterPictureInPictureMode(Player.pipParams(this, videoW, videoH, playing, false)!!) } catch (_: Exception) { false }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        ev("leave playing=$playing")
+        if (canPip() && fullView == null) freeze(pw() as BgWebView)
         if (Build.VERSION.SDK_INT in 26..30 && canPip()) enterPip()
     }
 
@@ -508,20 +558,25 @@ class MainActivity : Activity() {
         updateMinBtn()
         gestures.hud.visibility = View.GONE
         chip.visibility = View.GONE
-        if (mini != null) {
-            // cửa sổ nổi chỉ hiện video mini
-            if (inPip) {
-                web.visibility = View.INVISIBLE
-                miniBox.layoutParams = FrameLayout.LayoutParams(-1, -1); miniBox.x = 0f; miniBox.y = 0f
-                miniBtns.visibility = View.GONE
-            } else {
-                web.visibility = View.VISIBLE
-                miniBtns.visibility = View.VISIBLE
-                root.post { placeMini() }
+        ev("pip=$inPip stopped=$stopped")
+        miniBtns.visibility = if (inPip) View.GONE else View.VISIBLE
+        miniBox.visibility = if (!inPip && mini != null) View.VISIBLE else View.GONE
+        root.setBackgroundColor(if (inPip || ThemeUtil.isDark(this)) Color.BLACK else Color.WHITE)
+        if (inPip) {
+            if (mini != null) web.visibility = View.INVISIBLE
+            root.post { relayout() }
+        } else {
+            if (fullView == null) web.visibility = View.VISIBLE
+            if (stopped) {
+                // người dùng bấm X đóng cửa sổ nổi
+                pw().evaluateJavascript("window.__vtaPause&&__vtaPause()", null)
             }
-        } else if (fullView == null) {
-            web.evaluateJavascript("window.__vtaBig&&__vtaBig($inPip,true)", null)
-            if (!inPip && fakeFull) web.evaluateJavascript("__vtaBig(true,false)", null)
+            if (mini == null && fullView == null) {
+                unfreeze(web)
+                if (!stopped) setBg(web, false)
+                if (fakeFull && root.height >= root.width) root.post { setFakeFull(false) }
+            }
+            root.post { relayout() }
         }
         updateKeepScreen()
     }
@@ -562,7 +617,8 @@ class MainActivity : Activity() {
             "👆  Vuốt sáng / âm lượng / tua khi toàn màn hình: ${sw("gesture")}",
             "📱  Xoay ngang là toàn màn hình: ${sw("rotate")}",
             "🔄  Tải lại trang",
-            "🐺  Về HuskyTube"
+            "🐺  Về HuskyTube",
+            "🐞  Sao chép nhật ký lỗi"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("HuskyTube")
@@ -581,8 +637,22 @@ class MainActivity : Activity() {
                         .setTitle("HuskyTube bản $VERSION")
                         .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
                         .setPositiveButton("OK", null).show()
+                    10 -> copyLog()
                 }
             }.show()
+    }
+
+    /** Nhật ký phát/dừng, để dán gửi khi báo lỗi. Không có tên hay mã video. */
+    private fun copyLog() {
+        pw().evaluateJavascript("window.__vtaDump?__vtaDump():'(trống)'") { r ->
+            val js = try { org.json.JSONArray("[$r]").optString(0) } catch (_: Exception) { r ?: "" }
+            val wv = WebViewCompat.getCurrentWebViewPackage(this)?.versionName
+            val t = "HuskyTube $VERSION | Android ${Build.VERSION.RELEASE} | ${Build.MANUFACTURER} ${Build.MODEL} | WebView $wv\n" +
+                events.joinToString("\n") + "\n---\n" + js
+            (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                .setPrimaryClip(android.content.ClipData.newPlainText("HuskyTube", t))
+            toast("Đã chép nhật ký, dán vào tin nhắn để gửi")
+        }
     }
 
     private fun flip(key: String) {
@@ -618,6 +688,9 @@ class MainActivity : Activity() {
     // ===================================================================== WebView luôn "đang hiện"
 
     class BgWebView(ctx: Context) : WebView(ctx) {
+        /** Đang là ô nhỏ: không nhận chạm, để chạm lọt xuống trang bên dưới. */
+        var passive = false
+        override fun dispatchTouchEvent(ev: MotionEvent) = if (passive) false else super.dispatchTouchEvent(ev)
         override fun onWindowVisibilityChanged(visibility: Int) {
             if (visibility != View.GONE) super.onWindowVisibilityChanged(View.VISIBLE)
         }
@@ -647,12 +720,21 @@ class MainActivity : Activity() {
         fun onRect(l: Float, t: Float, w: Float, h: Float, vw: Int, vh: Int) {
             main.post {
                 if (vw > 0 && vh > 0 && owner === pw()) { videoW = vw; videoH = vh }
-                if (owner !== web) return@post
                 val d = resources.displayMetrics.density
-                videoRect = Rect((l * d).roundToInt(), (t * d).roundToInt(), ((l + w) * d).roundToInt(), ((t + h) * d).roundToInt())
+                val now = Rect((l * d).roundToInt(), (t * d).roundToInt(), ((l + w) * d).roundToInt(), ((t + h) * d).roundToInt())
+                if (owner === mini) {
+                    if (now.width() > 0 && now.height() > 0 && now != miniRect) { miniRect = now; if (inPip) relayout() else applyMini() }
+                    return@post
+                }
+                if (owner !== web) return@post
+                videoRect = now
+                if (inPip) relayout()
                 updatePip()
             }
         }
+
+        @JavascriptInterface
+        fun miniOn(): Boolean = mini != null && owner !== mini
 
         @JavascriptInterface
         fun headerOk(ok: Boolean) {
