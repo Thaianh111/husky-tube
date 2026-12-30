@@ -160,7 +160,7 @@ class BrowserActivity : Activity() {
         web = MainActivity.BgWebView(this)
         col.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
-        gestures = GestureHelper(this, root, { gestureZone() }) { web.evaluateJavascript("__vtaSeek($it)", null) }
+        gestures = GestureHelper(this, root, { gestureZone() }, { web.evaluateJavascript("__vtaSeek($it)", null) })
         setContentView(root)
         window.statusBarColor = 0xFF0F0F0F.toInt()
 
