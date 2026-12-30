@@ -66,7 +66,6 @@ openmock(); times('watch')
 adb('shell input tap 67 336'); time.sleep(4); shot('mini'); times('mini')
 pauseall(); time.sleep(3); times('mini-sau-khi-trang-tu-dung')
 adb('shell input swipe 700 2000 300 1200 400'); time.sleep(1); shot('mini-keo')
-adb('shell input tap 300 1130'); time.sleep(2); shot('sau-tap')
 adb('shell input keyevent 3'); time.sleep(5); shot('mini-home'); times('mini-home')
 adb('shell input keyevent 26'); time.sleep(8); times('mini-home-tat-man')
 adb('shell input keyevent 26'); time.sleep(1); adb('shell input keyevent 82'); time.sleep(3); shot('mo-man')
@@ -77,14 +76,10 @@ adb('shell input keyevent 26'); time.sleep(1); adb('shell input keyevent 82'); t
 adb(f'shell am start -n {P}/.MainActivity'); time.sleep(4); shot('home-ve-app'); times('home-ve-app')
 adb('shell input keyevent 26'); time.sleep(20); times('tat-man-trong-app'); 
 adb('shell input keyevent 26'); time.sleep(1); adb('shell input keyevent 82'); time.sleep(3); shot('mo-lai')
-adb('shell input keyevent 3'); time.sleep(4)
-b=adb("shell dumpsys activity activities").stdout.decode(errors='replace')
-import re
-m=[l for l in b.splitlines() if 'pinned' in l and 'Rect(' in l][:2]; print('STATE PIN',m)
-r=re.search(r'Rect\((\d+), (\d+) - (\d+), (\d+)\)',' '.join(m))
-if r:
-    x1,y1,x2,y2=map(int,r.groups()); adb(f'shell input tap {(x1+x2)//2} {(y1+y2)//2}'); time.sleep(1); shot('pip-menu')
-    b=adb("shell dumpsys activity activities").stdout.decode(errors='replace'); r=re.search(r'Rect\((\d+), (\d+) - (\d+), (\d+)\)',' '.join([l for l in b.splitlines() if 'pinned' in l and 'Rect(' in l][:2])) or r
-    x1,y1,x2,y2=map(int,r.groups()); adb(f'shell input tap {x2-50} {y1+50}'); time.sleep(4); shot('pip-dong'); times('pip-dong')
+times('truoc-dong')
+adb('shell input keyevent 3'); time.sleep(4); adb('shell input tap 740 1660'); time.sleep(1); shot('pip-menu')
+adb('shell input tap 985 1540'); time.sleep(4); shot('pip-dong'); times('pip-dong')
+openmock(); adb('shell input tap 67 336'); time.sleep(4); adb('shell input tap 600 2050'); time.sleep(3); shot('phong-to'); times('phong-to')
+adb('shell input keyevent 4'); time.sleep(3); adb('shell input tap 985 1890'); time.sleep(3); shot('dong-mini'); times('dong-mini')
 dump('B'); log('end')
 print('STATE CRASH',adb('logcat -d -b crash').stdout.decode(errors='replace')[-900:].replace('\n',' | '))
