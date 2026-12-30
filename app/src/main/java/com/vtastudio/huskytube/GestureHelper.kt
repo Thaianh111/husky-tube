@@ -93,7 +93,7 @@ class GestureHelper(
                 mode = -1; seek = 0
                 main.removeCallbacks(hide); main.postDelayed(hide, 600)
                 return true
-            }
+            } else mode = -1
         }
         return sup(ev)
     }
