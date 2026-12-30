@@ -46,10 +46,22 @@ def info(tag):
     print('STATE TT',tag,js(TT),flush=True); print('STATE HD',tag,js(HD),flush=True)
 
 ERR="""JSON.stringify({err:window.__e||null,lastPlay:window.__lastPlay,vta:!!window.VTA,init:!!window.__vtaInit,visible:[...document.querySelectorAll('*')].filter(e=>/youtube/i.test(e.getAttribute('aria-label')||'')).map(e=>e.outerHTML.slice(0,160)).slice(0,6)})"""
-start('https://m.youtube.com/'); time.sleep(45)
-for k in range(2):
-  for tag,u in (('realhome','https://m.youtube.com/'),('realwatch','https://m.youtube.com/watch?v=aqz-KE-bpKQ')):
-    start(u); time.sleep(5)
-    js("window.addEventListener('error',e=>{window.__e=(window.__e||[]);window.__e.length<5&&window.__e.push(e.message)})")
-    time.sleep(22); shot(tag); info(tag); print('STATE ERR',tag,js(ERR)); state(tag); log(tag)
-    print('STATE CRASH',adb('logcat -d -b crash').stdout.decode(errors='replace')[-600:].replace('\n',' | '))
+
+start('https://m.youtube.com/'); time.sleep(40)
+for tag,u in (('realhome','https://m.youtube.com/'),('realwatch','https://m.youtube.com/watch?v=aqz-KE-bpKQ')):
+    start(u); time.sleep(22); shot(tag); print('STATE AK',tag,js("!!document.getElementById('vta-webak')+' '+!!document.getElementById('vta-menu')")); log(tag)
+adb('shell input swipe 540 450 560 1300 500'); time.sleep(14); shot('real-swiped'); log('real-swiped')
+def openmock():
+    start('https://m.youtube.com/?vtamock=1'); time.sleep(7)
+    js("document.getElementById('go').click()"); time.sleep(4)
+T="(()=>{let v=document.querySelector('video');return location.pathname+' paused='+v.paused+' t='+v.currentTime.toFixed(1)})()"
+def times(tag):
+    print('STATE T',tag,[js(T,i) for i in range(len([p for p in pages() if p.get('type')=='page']))],flush=True)
+openmock(); shot('mock-watch'); times('watch')
+adb('shell input swipe 540 450 560 1300 500'); time.sleep(5); shot('swiped'); times('swiped'); time.sleep(3); times('swiped+3')
+adb('shell input tap 700 2050'); time.sleep(3); shot('expanded'); times('expanded')
+adb('shell input tap 85 210'); time.sleep(4); shot('button'); times('button')
+adb('shell input keyevent 3'); time.sleep(4); shot('home-pip'); times('home-pip'); log('m1')
+openmock(); adb('shell input keyevent 4'); time.sleep(4); shot('back'); times('back')
+openmock(); adb('shell input keyevent 3'); time.sleep(4); shot('home'); times('home'); log('m2')
+print('STATE CRASH',adb('logcat -d -b crash').stdout.decode(errors='replace')[-600:].replace('\n',' | '))

@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock - YouTube</title><style>
+<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock - YouTube</title><style>
 body{margin:0;background:#fff;font-family:sans-serif}
 ytm-mobile-topbar-renderer{display:block;position:fixed;top:0;left:0;right:0;height:48px;background:#fff;z-index:4}
 .mobile-topbar-header-content{display:flex;align-items:center;height:48px}
@@ -13,5 +13,5 @@ video{position:absolute;width:412px;height:232px}
 <script>
 function r(){var w=location.pathname=='/watch';document.documentElement.className=w?'watch':'';document.getElementById('where').textContent=location.href;
 var v=document.querySelector('video');if(w){if(!v.src)v.src='/vtamock.webm';v.play()}else v.pause()}
-document.getElementById('go').onclick=function(e){e.preventDefault();history.pushState({},'','/watch?v=aaaaaaaaaaa&vtamock=1');r()};window.onpopstate=r;r();
+document.getElementById('go').onclick=function(e){e.preventDefault();history.pushState({},'','/watch?v=vtaTest_001&vtamock=1');r()};window.onpopstate=r;r();
 </script></body></html>
