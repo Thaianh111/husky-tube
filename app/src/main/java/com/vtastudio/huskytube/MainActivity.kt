@@ -50,14 +50,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.2 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v1.3 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, cửa sổ nổi, vuốt chỉnh sáng/âm lượng/tua.
  */
 class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
-    private lateinit var hud: TextView
+    private lateinit var gestures: GestureHelper
     private lateinit var chrome: WebChromeClient
     private lateinit var prefs: SharedPreferences
     private lateinit var injectJs: String
@@ -76,13 +76,9 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.2"
+        const val VERSION = "1.3"
         private var current: WeakReference<MainActivity>? = null
 
-        fun runJs(js: String) {
-            val a = current?.get() ?: return
-            a.main.post { a.web.evaluateJavascript(js, null) }
-        }
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -105,15 +101,7 @@ class MainActivity : Activity() {
         root.setBackgroundColor(Color.BLACK)
         web = BgWebView(this)
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
-        hud = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 22f
-            setPadding(dp(22), dp(12), dp(22), dp(12))
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(0xAA000000.toInt()) }
-            visibility = View.GONE
-            elevation = dp(8).toFloat()
-        }
-        root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        gestures = GestureHelper(this, root, { gestureZone() }) { web.evaluateJavascript("__vtaSeek($it)", null) }
         setContentView(root)
 
         with(web.settings) {
@@ -172,7 +160,7 @@ class MainActivity : Activity() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
                 if (fullView != null) { callback.onCustomViewHidden(); return }
                 fullView = view; fullCallback = callback
-                root.addView(view, 1, FrameLayout.LayoutParams(-1, -1))
+                root.addView(view, FrameLayout.LayoutParams(-1, -1)); gestures.bringToFront()
                 web.visibility = View.INVISIBLE
                 requestedOrientation = if (videoH > videoW) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -230,10 +218,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume(); web.resumeTimers()
-        if (PlaybackService.instance == null) {
-            val i = Intent(this, PlaybackService::class.java)
-            try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i) } catch (_: Exception) {}
-        }
+        Player.startService(this)
+        if (playing || Player.target == null) Player.target = WeakReference(web)
         updateKeepScreen()
     }
 
@@ -269,7 +255,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        stopService(Intent(this, PlaybackService::class.java))
+        if (isFinishing) stopService(Intent(this, PlaybackService::class.java))
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()
@@ -314,25 +300,8 @@ class MainActivity : Activity() {
 
     // ===================================================================== cửa sổ nổi (PiP)
 
-    private fun pipParams(): PictureInPictureParams? {
-        if (Build.VERSION.SDK_INT < 26) return null
-        var r = Rational(videoW.coerceAtLeast(1), videoH.coerceAtLeast(1))
-        val f = r.toFloat()
-        if (f > 2.39f) r = Rational(239, 100) else if (f < 0.42f) r = Rational(42, 100)
-        val icon = Icon.createWithResource(this,
-            if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
-        val pi = PendingIntent.getService(this, 9,
-            Intent(this, PlaybackService::class.java).setAction(PlaybackService.A_TOGGLE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val b = PictureInPictureParams.Builder()
-            .setAspectRatio(r)
-            .setActions(listOf(RemoteAction(icon, if (playing) "Dừng" else "Phát", "Phát/Dừng", pi)))
-        if (Build.VERSION.SDK_INT >= 31) {
-            b.setAutoEnterEnabled(playing && hasVideo() && prefs.getBoolean("pip", true))
-            b.setSeamlessResizeEnabled(true)
-        }
-        return b.build()
-    }
+    private fun pipParams(): PictureInPictureParams? =
+        Player.pipParams(this, videoW, videoH, playing, playing && hasVideo() && prefs.getBoolean("pip", true))
 
     private fun updatePip() {
         if (Build.VERSION.SDK_INT >= 26) try { setPictureInPictureParams(pipParams()!!) } catch (_: Exception) {}
@@ -353,20 +322,13 @@ class MainActivity : Activity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
-        hud.visibility = View.GONE
+        gestures.hud.visibility = View.GONE
         if (fullView == null) web.evaluateJavascript("window.__vtaBig&&__vtaBig($inPip,true)", null)
         if (!inPip && fakeFull) web.evaluateJavascript("__vtaBig(true,false)", null)
         updateKeepScreen()
     }
 
     // ===================================================================== vuốt: sáng / âm lượng / tua
-
-    private var gStartX = 0f
-    private var gStartY = 0f
-    private var gMode = 0            // 0 chưa rõ, 1 sáng, 2 âm lượng, 3 tua, -1 bỏ qua
-    private var gBase = 0f
-    private var gSeek = 0
-    private var gZone = Rect()
 
     private fun gestureZone(): Rect? {
         if (!prefs.getBoolean("gesture", true) || inPip) return null
@@ -376,74 +338,8 @@ class MainActivity : Activity() {
         return Rect(videoRect).apply { offset(loc[0], loc[1]) }
     }
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                val z = gestureZone()
-                // chừa mép trên/dưới để không đụng thanh thông báo và thanh điều khiển
-                gMode = if (z != null && z.contains(ev.x.toInt(), ev.y.toInt()) &&
-                    ev.y > dp(40) && ev.y < root.height - dp(40)) 0 else -1
-                gStartX = ev.x; gStartY = ev.y; gZone = z ?: Rect()
-            }
-            MotionEvent.ACTION_MOVE -> if (gMode >= 0) {
-                val dx = ev.x - gStartX
-                val dy = ev.y - gStartY
-                if (gMode == 0 && (abs(dx) > dp(18) || abs(dy) > dp(18))) {
-                    gMode = if (abs(dy) > abs(dx)) {
-                        if (gStartX < gZone.centerX()) 1 else 2
-                    } else 3
-                    gBase = when (gMode) { 1 -> currentBrightness(); 2 -> currentVolume().toFloat(); else -> 0f }
-                    // huỷ chạm bên trong web để YouTube không hiểu nhầm là bấm
-                    val c = MotionEvent.obtain(ev); c.action = MotionEvent.ACTION_CANCEL
-                    super.dispatchTouchEvent(c); c.recycle()
-                }
-                if (gMode > 0) { onGesture(dx, dy); return true }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (gMode > 0) {
-                if (gMode == 3 && gSeek != 0) web.evaluateJavascript("__vtaSeek($gSeek)", null)
-                gMode = -1; gSeek = 0
-                main.postDelayed({ hud.visibility = View.GONE }, 600)
-                return true
-            }
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    private fun onGesture(dx: Float, dy: Float) {
-        val h = gZone.height().coerceAtLeast(dp(150)).toFloat()
-        when (gMode) {
-            1 -> {
-                val v = (gBase - dy / h).coerceIn(0.01f, 1f)
-                window.attributes = window.attributes.apply { screenBrightness = v }
-                showHud("☀  ${(v * 100).roundToInt()}%")
-            }
-            2 -> {
-                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                val v = (gBase - dy / h * max).roundToInt().coerceIn(0, max)
-                if (v != am.getStreamVolume(AudioManager.STREAM_MUSIC)) am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
-                showHud((if (v == 0) "🔇" else "🔊") + "  ${v * 100 / max}%")
-            }
-            3 -> {
-                gSeek = (dx / gZone.width().coerceAtLeast(1) * 120).roundToInt()
-                showHud((if (gSeek >= 0) "⏩  +" else "⏪  ") + "${gSeek}s")
-            }
-        }
-    }
-
-    private fun currentBrightness(): Float {
-        val b = window.attributes.screenBrightness
-        if (b >= 0) return b
-        return try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f } catch (_: Exception) { 0.5f }
-    }
-
-    private fun currentVolume() =
-        (getSystemService(Context.AUDIO_SERVICE) as AudioManager).getStreamVolume(AudioManager.STREAM_MUSIC)
-
-    private fun showHud(t: String) {
-        hud.text = t
-        hud.visibility = View.VISIBLE
-    }
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
+        gestures.handle(ev) { super.dispatchTouchEvent(it) }
 
     // ===================================================================== menu HuskyTube
 
@@ -453,6 +349,7 @@ class MainActivity : Activity() {
         val left = if (sleepAt > System.currentTimeMillis())
             "còn ${((sleepAt - System.currentTimeMillis()) / 60000) + 1} phút" else "Tắt"
         val items = arrayOf(
+            "🌐  Trình duyệt xem phim",
             "🪟  Cửa sổ nổi ngay",
             "⏰  Hẹn giờ tắt nhạc: $left",
             "⏭  Bỏ qua đoạn tài trợ trong video: ${sw("sponsor")}",
@@ -466,16 +363,17 @@ class MainActivity : Activity() {
             .setTitle("HuskyTube")
             .setItems(items) { _, w ->
                 when (w) {
-                    0 -> if (!enterPip()) toast("Mở một video trước đã nhé")
-                    1 -> sleepMenu()
-                    2 -> flip("sponsor")
-                    3 -> { flip("pip"); updatePip() }
-                    4 -> flip("gesture")
-                    5 -> flip("rotate")
-                    6 -> web.reload()
-                    7 -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    0 -> startActivity(Intent(this, BrowserActivity::class.java))
+                    1 -> if (!enterPip()) toast("Mở một video trước đã nhé")
+                    2 -> sleepMenu()
+                    3 -> flip("sponsor")
+                    4 -> { flip("pip"); updatePip() }
+                    5 -> flip("gesture")
+                    6 -> flip("rotate")
+                    7 -> web.reload()
+                    8 -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("HuskyTube bản $VERSION")
-                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, cửa sổ nổi.\n\n© VTA Studio — Võ Thái Anh")
+                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, cửa sổ nổi, kèm trình duyệt xem phim.\n\n© VTA Studio — Võ Thái Anh")
                         .setPositiveButton("OK", null).show()
                 }
             }.show()
@@ -531,11 +429,10 @@ class MainActivity : Activity() {
                 playing = isPlaying
                 updateKeepScreen()
                 updatePip()
-                val svc = PlaybackService.instance
-                if (svc != null) svc.update(isPlaying, title)
-                else if (isPlaying) {
-                    val i = Intent(this@MainActivity, PlaybackService::class.java).putExtra("title", title)
-                    try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i) } catch (_: Exception) {}
+                if (isPlaying) Player.target = WeakReference(web)
+                if (Player.target?.get() === web) {
+                    val svc = PlaybackService.instance
+                    if (svc != null) svc.update(isPlaying, title) else if (isPlaying) Player.startService(this@MainActivity, title)
                 }
             }
         }

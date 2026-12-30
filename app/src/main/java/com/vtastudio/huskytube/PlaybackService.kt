@@ -54,12 +54,12 @@ class PlaybackService : Service() {
         }
         session = MediaSessionCompat(this, "HuskyTube").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = MainActivity.runJs("window.__vtaPlay&&__vtaPlay()")
-                override fun onPause() = MainActivity.runJs("window.__vtaPause&&__vtaPause()")
-                override fun onFastForward() = MainActivity.runJs("window.__vtaSeek&&__vtaSeek(10)")
-                override fun onRewind() = MainActivity.runJs("window.__vtaSeek&&__vtaSeek(-10)")
-                override fun onSkipToNext() = MainActivity.runJs("window.__vtaSeek&&__vtaSeek(10)")
-                override fun onSkipToPrevious() = MainActivity.runJs("window.__vtaSeek&&__vtaSeek(-10)")
+                override fun onPlay() = Player.run("window.__vtaPlay&&__vtaPlay()")
+                override fun onPause() = Player.run("window.__vtaPause&&__vtaPause()")
+                override fun onFastForward() = Player.run("window.__vtaSeek&&__vtaSeek(10)")
+                override fun onRewind() = Player.run("window.__vtaSeek&&__vtaSeek(-10)")
+                override fun onSkipToNext() = Player.run("window.__vtaSeek&&__vtaSeek(10)")
+                override fun onSkipToPrevious() = Player.run("window.__vtaSeek&&__vtaSeek(-10)")
             })
             isActive = true
         }
@@ -77,13 +77,13 @@ class PlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         intent?.getStringExtra("title")?.let { if (it.isNotBlank()) title = it }
         when (intent?.action) {
-            A_PLAY -> MainActivity.runJs("window.__vtaPlay&&__vtaPlay()")
-            A_PAUSE -> MainActivity.runJs("window.__vtaPause&&__vtaPause()")
-            A_TOGGLE -> MainActivity.runJs("window.__vtaToggle&&__vtaToggle()")
-            A_BACK -> MainActivity.runJs("window.__vtaSeek&&__vtaSeek(-10)")
-            A_FWD -> MainActivity.runJs("window.__vtaSeek&&__vtaSeek(10)")
+            A_PLAY -> Player.run("window.__vtaPlay&&__vtaPlay()")
+            A_PAUSE -> Player.run("window.__vtaPause&&__vtaPause()")
+            A_TOGGLE -> Player.run("window.__vtaToggle&&__vtaToggle()")
+            A_BACK -> Player.run("window.__vtaSeek&&__vtaSeek(-10)")
+            A_FWD -> Player.run("window.__vtaSeek&&__vtaSeek(10)")
             A_STOP -> {
-                MainActivity.runJs("window.__vtaPause&&__vtaPause()")
+                Player.run("window.__vtaPause&&__vtaPause()")
                 stopSelf(); return START_NOT_STICKY
             }
         }

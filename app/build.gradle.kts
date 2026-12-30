@@ -11,12 +11,25 @@ android {
         applicationId = "com.vtastudio.huskytube"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
+    // Khoá ký cố định → các bản sau cài đè lên bản cũ được, không cần gỡ.
+    signingConfigs {
+        create("vta") {
+            storeFile = rootProject.file("keystore/vta.jks")
+            storePassword = "WatTaOcC5dzXLJrJBy2u071D"
+            keyAlias = "vta"
+            keyPassword = "WatTaOcC5dzXLJrJBy2u071D"
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("vta")
+        }
+        debug { signingConfig = signingConfigs.getByName("vta") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
