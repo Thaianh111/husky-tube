@@ -443,7 +443,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ev("resume")
-        if (!inPip && mini == null) { setBg(web, false); unfreeze(web) }
+        if (!inPip) { unfreeze(web); if (mini == null) setBg(web, false) }
         web.onResume(); web.resumeTimers()
         Player.startService(this)
         if (Player.target?.get() == null) Player.target = WeakReference(pw())
@@ -453,6 +453,8 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         ev("pause playing=$playing pip=$inPip")
+        // Chạy trước khi cửa sổ nhỏ lại, nên trang giữ được kích thước cũ. onResume sẽ trả về bình thường.
+        if (!inPip && fullView == null) { freeze(web); mini?.let { freeze(it) } }
         setBg(pw(), true)
         updateKeepScreen()
     }
@@ -571,8 +573,8 @@ class MainActivity : Activity() {
                 // người dùng bấm X đóng cửa sổ nổi
                 pw().evaluateJavascript("window.__vtaPause&&__vtaPause()", null)
             }
+            if (fullView == null) unfreeze(web)
             if (mini == null && fullView == null) {
-                unfreeze(web)
                 if (!stopped) setBg(web, false)
                 if (fakeFull && root.height >= root.width) root.post { setFakeFull(false) }
             }
@@ -591,12 +593,16 @@ class MainActivity : Activity() {
         return Rect(videoRect).apply { offset(loc[0], loc[1]) }
     }
 
+    private var miniTouch = false
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        // chạm trong trình phát mini → để mini tự xử lý
-        if (mini != null && miniBox.visibility == View.VISIBLE && ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            val r = Rect(miniBox.x.toInt(), miniBox.y.toInt(), (miniBox.x + miniBox.width).toInt(), (miniBox.y + miniBox.height).toInt())
-            if (r.contains(ev.x.toInt(), ev.y.toInt())) return super.dispatchTouchEvent(ev)
+        // chạm bắt đầu trong ô nhỏ → cả cú chạm đó để ô nhỏ tự xử lý (bấm, kéo)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            val r = Rect()
+            miniTouch = mini != null && miniBox.visibility == View.VISIBLE &&
+                miniBox.getGlobalVisibleRect(r) && r.contains(ev.x.toInt(), ev.y.toInt())
         }
+        if (miniTouch) return super.dispatchTouchEvent(ev)
         return gestures.handle(ev) { super.dispatchTouchEvent(it) }
     }
 
