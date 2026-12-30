@@ -47,7 +47,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.5 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v1.6 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
  * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK.
  */
@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private var mini: WebView? = null              // video đang thu nhỏ (trình phát mini)
     private lateinit var miniBox: FrameLayout
     private lateinit var miniBtns: View
+    private lateinit var minBtn: TextView          // nút ⌄ thu nhỏ trên góc video
     private lateinit var chip: TextView            // nút AK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
     private lateinit var prefs: SharedPreferences
@@ -78,7 +79,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.5"
+        const val VERSION = "1.6"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -124,6 +125,19 @@ class MainActivity : Activity() {
             setOnLongClickListener { openMenu(); true }
         }
         root.addView(chip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+
+        minBtn = TextView(this).apply {
+            text = "⌄"
+            contentDescription = "Thu nhỏ video"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x88000000.toInt()) }
+            visibility = View.GONE
+            setOnClickListener { minimize() }
+        }
+        root.addView(minBtn, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.START))
 
         gestures = GestureHelper(this, root, { gestureZone() },
             { pw().evaluateJavascript("__vtaSeek($it)", null) },
@@ -197,6 +211,7 @@ class MainActivity : Activity() {
                 web.visibility = View.INVISIBLE
                 miniBox.visibility = View.GONE
                 chip.visibility = View.GONE
+                minBtn.visibility = View.GONE
                 requestedOrientation = if (videoH > videoW) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 hideBars(true)
@@ -209,6 +224,7 @@ class MainActivity : Activity() {
                 web.visibility = View.VISIBLE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 hideBars(false)
+                updateMinBtn()
             }
         }
         w.webChromeClient = cc
@@ -451,6 +467,7 @@ class MainActivity : Activity() {
         fakeFull = on
         web.evaluateJavascript("window.__vtaBig&&__vtaBig($on,false)", null)
         hideBars(on)
+        updateMinBtn()
         chip.visibility = View.GONE
         if (!on && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -461,7 +478,14 @@ class MainActivity : Activity() {
 
     private fun canPip() = playing && (hasVideo() || mini != null) && prefs.getBoolean("pip", true)
 
+    private fun updateMinBtn() {
+        val show = hasVideo() && mini == null && fullView == null && !fakeFull && !inPip && (web.url ?: "").contains("/watch")
+        minBtn.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) { minBtn.x = (videoRect.left + dp(8)).toFloat(); minBtn.y = (videoRect.top + dp(8)).toFloat() }
+    }
+
     private fun updatePip() {
+        updateMinBtn()
         if (Build.VERSION.SDK_INT >= 26) try {
             setPictureInPictureParams(Player.pipParams(this, videoW, videoH, playing, canPip())!!)
         } catch (_: Exception) {}
@@ -481,6 +505,7 @@ class MainActivity : Activity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+        updateMinBtn()
         gestures.hud.visibility = View.GONE
         chip.visibility = View.GONE
         if (mini != null) {

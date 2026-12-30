@@ -1,4 +1,4 @@
-# HuskyTube — bản 1.5
+# HuskyTube — bản 1.6
 App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên.
 © VTA Studio — Võ Thái Anh
 
@@ -29,3 +29,7 @@ Trình duyệt xem phim nằm trong HuskyTube: nút bánh răng → "Trình duy�
 - Trang chủ AK chỉ hiện các web phim (có sẵn web phim chính thống, ghim thêm bằng ☆).
 - Giao diện Sáng / Tối / Theo máy (bánh răng → Giao diện).
 - Sửa lỗi thu nhỏ video: không còn bị video xem trước ở trang chủ làm tắt ô nhỏ.
+
+## Bản 1.6
+- Sửa lỗi script bị YouTube chặn làm mất thu nhỏ video, cửa sổ nổi và nút bánh răng.
+- Thêm nút ⌄ ở góc trái video để thu nhỏ.
