@@ -1,19 +1,19 @@
-# Husky Tube — bản 1.1
-App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe.
+# HuskyTube — bản 1.2
+App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên.
 © VTA Studio — Võ Thái Anh
 
-## Có gì
-- Giao diện YouTube thật (đăng nhập được, xem danh sách, kênh đã đăng ký).
-- Chặn quảng cáo 3 lớp: chặn tên miền quảng cáo, xoá dữ liệu quảng cáo trong video, tự tua + bấm Bỏ qua nếu còn lọt.
-- Tắt màn hình / ra màn hình chính vẫn phát. Thông báo có nút Lùi 10s / Dừng / Tới 10s / Tắt, điều khiển được trên màn hình khoá và tai nghe bluetooth.
-- Chia sẻ link YouTube từ app khác → chọn Husky Tube để mở.
-- Nút Back ở trang đầu: app ẩn xuống chứ không tắt, nhạc vẫn chạy. Muốn tắt hẳn: bấm "Tắt" trên thông báo rồi vuốt app khỏi đa nhiệm.
+**Tải APK mới nhất:** mục Releases bên phải.
 
-## Build APK (giống Husky Browser)
-1. Tạo repo mới trên GitHub, ví dụ `husky-tube`.
-2. Bỏ toàn bộ thư mục này lên repo (Add file → Upload files, kéo cả thư mục `.github` và `app`).
-3. Vào tab Actions → "Build APK" → đợi ~5 phút → tải `HuskyTube-v1.0` ở mục Artifacts.
+## Tính năng
+- Giao diện YouTube thật, đăng nhập được.
+- Chặn quảng cáo 3 lớp + ẩn nút "Mở ứng dụng" và các banner mời tải app.
+- Tắt màn hình vẫn nghe; thông báo có Lùi 10s / Phát-Dừng / Tới 10s / Tắt, điều khiển trên màn hình khoá và tai nghe.
+- Cửa sổ nổi (PiP): bấm Home khi đang xem là video thu nhỏ nổi trên màn hình.
+- Vuốt trên video: nửa trái lên/xuống chỉnh độ sáng, nửa phải chỉnh âm lượng, vuốt ngang để tua.
+- Xoay ngang điện thoại là video toàn màn hình.
+- Nút bánh răng trên thanh trên cùng: hẹn giờ tắt nhạc, bỏ qua đoạn tài trợ, bật/tắt từng tính năng.
+- Bỏ qua đoạn tài trợ/quảng cáo do chính kênh chèn trong video (dữ liệu SponsorBlock).
 
-## Lưu ý trên điện thoại
-- Lần đầu mở, cho phép Thông báo (để hiện trình phát nền).
-- RedMagic / máy Trung Quốc hay tự giết app nền: vào Cài đặt → Pin → Husky Tube → "Không giới hạn".
+## Lưu ý
+- Cho phép Thông báo khi app hỏi.
+- RedMagic / Xiaomi / Oppo: Cài đặt → Pin → HuskyTube → "Không giới hạn".

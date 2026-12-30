@@ -32,13 +32,14 @@ class PlaybackService : Service() {
         private const val A_BACK = "back10"
         private const val A_FWD = "fwd10"
         private const val A_STOP = "stop"
+        const val A_TOGGLE = "toggle"
     }
 
     private lateinit var session: MediaSessionCompat
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
     private var playing = false
-    private var title = "Husky Tube"
+    private var title = "HuskyTube"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -78,6 +79,7 @@ class PlaybackService : Service() {
         when (intent?.action) {
             A_PLAY -> MainActivity.runJs("window.__vtaPlay&&__vtaPlay()")
             A_PAUSE -> MainActivity.runJs("window.__vtaPause&&__vtaPause()")
+            A_TOGGLE -> MainActivity.runJs("window.__vtaToggle&&__vtaToggle()")
             A_BACK -> MainActivity.runJs("window.__vtaSeek&&__vtaSeek(-10)")
             A_FWD -> MainActivity.runJs("window.__vtaSeek&&__vtaSeek(10)")
             A_STOP -> {
@@ -107,7 +109,7 @@ class PlaybackService : Service() {
         session.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Husky Tube • VTA Studio")
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "HuskyTube • VTA Studio")
                 .build()
         )
         session.setPlaybackState(
@@ -133,7 +135,7 @@ class PlaybackService : Service() {
         return NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_notif)
             .setContentTitle(title)
-            .setContentText(if (playing) "Đang phát nền" else "Tạm dừng")
+            .setContentText(if (playing) "Đang phát" else "Sẵn sàng phát nền")
             .setContentIntent(open)
             .setOngoing(playing)
             .setOnlyAlertOnce(true)

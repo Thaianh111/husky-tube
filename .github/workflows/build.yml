@@ -28,7 +28,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VER }}
-          name: Husky Tube bản ${{ env.VER }}
+          name: HuskyTube bản ${{ env.VER }}
           body: "App xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên. © VTA Studio — Võ Thái Anh"
           files: HuskyTube-v${{ env.VER }}.apk
           make_latest: true
