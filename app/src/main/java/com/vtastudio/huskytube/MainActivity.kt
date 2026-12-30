@@ -100,6 +100,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         ThemeUtil.apply(this)
         super.onCreate(savedInstanceState)
+        WebView.setWebContentsDebuggingEnabled(true)
         prefs = getSharedPreferences("husky", MODE_PRIVATE)
         injectJs = assets.open("vta_inject.js").bufferedReader().use { it.readText() }
         docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -306,6 +307,7 @@ class MainActivity : Activity() {
 
     /** Thu nhỏ video đang xem xuống góc, quay lại trang trước để lướt tiếp. */
     fun minimize() {
+        android.util.Log.i("VTATEST", "minimize inPip=$inPip mini=${mini != null} rect=$videoRect url=${web.url}")
         if (inPip || mini != null || !hasVideo()) return
         if (fakeFull) setFakeFull(false)
         val watch = web
@@ -359,6 +361,7 @@ class MainActivity : Activity() {
     }
 
     fun closeMini() {
+        android.util.Log.i("VTATEST", "closeMini mini=${mini != null}")
         val m = mini ?: return
         m.evaluateJavascript("__vtaPause()", null)
         miniBox.removeView(m)
@@ -606,6 +609,7 @@ class MainActivity : Activity() {
     inner class Bridge(private val owner: WebView) {
         @JavascriptInterface
         fun onState(isPlaying: Boolean, title: String) {
+            android.util.Log.i("VTATEST", "onState $isPlaying $title")
             main.post {
                 // đang có video mini mà mở video khác ở trang chính → tắt mini
                 if (isPlaying && owner === web && mini != null && (web.url ?: "").let { it.contains("/watch") || it.contains("/shorts") }) closeMini()
@@ -620,6 +624,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun onRect(l: Float, t: Float, w: Float, h: Float, vw: Int, vh: Int) {
+            android.util.Log.i("VTATEST", "onRect $l $t $w $h $vw $vh")
             main.post {
                 if (vw > 0 && vh > 0 && owner === pw()) { videoW = vw; videoH = vh }
                 if (owner !== web) return@post
