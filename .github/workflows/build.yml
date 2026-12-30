@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,8 +17,18 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle assembleDebug --no-daemon
-      - run: cp app/build/outputs/apk/debug/app-debug.apk HuskyTube-v1.0.apk
+      - name: Lấy số phiên bản
+        run: echo "VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> $GITHUB_ENV
+      - run: cp app/build/outputs/apk/debug/app-debug.apk HuskyTube-v$VER.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: HuskyTube-v1.0
-          path: HuskyTube-v1.0.apk
+          name: HuskyTube-v${{ env.VER }}
+          path: HuskyTube-v${{ env.VER }}.apk
+      - name: Đăng lên Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VER }}
+          name: Husky Tube bản ${{ env.VER }}
+          body: "App xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên. © VTA Studio — Võ Thái Anh"
+          files: HuskyTube-v${{ env.VER }}.apk
+          make_latest: true
