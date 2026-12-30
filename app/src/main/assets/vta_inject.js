@@ -1,4 +1,4 @@
-// HuskyTube v1.4 — VTA Studio (Võ Thái Anh)
+// HuskyTube v1.5 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo, giữ phát khi tắt màn hình,
 // dọn giao diện cho giống app gốc, bỏ qua đoạn tài trợ, báo vị trí video cho cử chỉ vuốt.
 (function () {
@@ -68,7 +68,7 @@
     '#vta-menu{background:none;border:0;padding:6px;margin:0;display:flex;align-items:center;cursor:pointer;flex:none}' +
     '#vta-webak{background:none;border:0;padding:4px 6px;margin:0 0 0 6px;cursor:pointer;flex:none;' +
     'font:700 19px/1 "YouTube Sans","Roboto",Arial,sans-serif;letter-spacing:-.5px;color:var(--yt-spec-text-primary,#fff)}' +
-    '#vta-webak span{color:#ff1f1f}' +
+    '#vta-webak span{color:#fff;background:#e2211e;border-radius:6px;padding:3px 7px;font-size:15px}' +
     '#vta-menu svg{width:24px;height:24px;fill:currentColor;color:var(--yt-spec-text-primary,#fff)}' +
     // cửa sổ nổi + toàn màn hình khi xoay ngang: video phủ hết
     'html.vta-big,html.vta-big body{overflow:hidden!important;background:#000!important}' +
@@ -96,7 +96,7 @@
     }
   }, true);
 
-  // ---------- 4) Thanh trên cùng: chữ WebAK cạnh logo YouTube + nút cài đặt, ẩn "Mở ứng dụng" ----------
+  // ---------- 4) Thanh trên cùng: chữ AK cạnh logo YouTube + nút cài đặt, ẩn "Mở ứng dụng" ----------
   var OPEN_APP = /^(mở ứng dụng|open app|mở ứng dụng youtube|tải ứng dụng|get the app)$/i;
   var GEAR = '<svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>';
   var headerState = null;
@@ -120,7 +120,7 @@
       if (logo && logo.parentNode) {
         var w = document.createElement('button');
         w.id = 'vta-webak';
-        w.innerHTML = 'Web<span>AK</span>';
+        w.innerHTML = '<span>AK</span>';
         w.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); try { VTA.openWeb(); } catch (x) {} }, true);
         var g = document.createElement('button');
         g.id = 'vta-menu';
@@ -188,6 +188,10 @@
     }
 
     if (!window.VTA) return;
+    // chỉ tính video trên trang xem video (bỏ qua video xem trước tự chạy ở trang chủ)
+    var path = location.pathname;
+    var isShort = path.indexOf('/shorts') === 0;
+    if (!/^\/(watch|shorts|live)/.test(path)) v = null;
     if (v) {
       var playing = !v.paused && !v.ended;
       var title = (document.title || '').replace(/ - YouTube$/, '');
@@ -196,11 +200,12 @@
         try { VTA.onState(playing, title); } catch (e) {}
       }
       var box = v.closest('#player-container-id, .player-container, #player, .html5-video-player') || v;
-      var r = box.getBoundingClientRect();
+      var r = isShort ? { left: 0, top: 0, width: 0, height: 0 } : box.getBoundingClientRect();
       var key = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), v.videoWidth, v.videoHeight].join(',');
       if (key !== lastRect) { lastRect = key; try { VTA.onRect(r.left, r.top, r.width, r.height, v.videoWidth || 16, v.videoHeight || 9); } catch (e) {} }
-    } else if (lastRect !== 'none') {
-      lastRect = 'none'; try { VTA.onRect(0, 0, 0, 0, 16, 9); } catch (e) {}
+    } else {
+      if (window.__lastPlay) { window.__lastPlay = false; try { VTA.onState(false, ''); } catch (e) {} }
+      if (lastRect !== 'none') { lastRect = 'none'; try { VTA.onRect(0, 0, 0, 0, 16, 9); } catch (e) {} }
     }
   }, 300);
 

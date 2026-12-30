@@ -78,6 +78,10 @@ class BrowserActivity : Activity() {
     private var videoH = 9
     private var mobileUa = ""
     private var blockedCount = 0
+    private var dark = true
+    private val cBg get() = if (dark) 0xFF0F0F0F.toInt() else Color.WHITE
+    private val cFg get() = if (dark) Color.WHITE else 0xFF111111.toInt()
+    private val cBox get() = if (dark) 0xFF272727.toInt() else 0xFFEEEEEE.toInt()
 
     companion object {
         const val HOME = "husky://home"
@@ -107,38 +111,40 @@ class BrowserActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeUtil.apply(this)
         super.onCreate(savedInstanceState)
+        dark = ThemeUtil.isDark(this)
         prefs = getSharedPreferences("husky", MODE_PRIVATE)
         injectJs = assets.open("web_inject.js").bufferedReader().use { it.readText() }
 
-        root = FrameLayout(this).apply { setBackgroundColor(0xFF0F0F0F.toInt()) }
+        root = FrameLayout(this).apply { setBackgroundColor(cBg) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
-            setBackgroundColor(0xFF0F0F0F.toInt())
+            setBackgroundColor(cBg)
         }
         // chữ YouTube: bấm để quay về HuskyTube
         bar.addView(TextView(this).apply {
             text = android.text.Html.fromHtml("<b><font color='#FF1F1F'>▶</font> YouTube</b>", 0)
             textSize = 16f
-            setTextColor(Color.WHITE)
+            setTextColor(cFg)
             setPadding(dp(8), dp(6), dp(6), dp(6))
             setOnClickListener { backToYoutube() }
         })
         urlBox = EditText(this).apply {
             setSingleLine()
             textSize = 15f
-            setTextColor(Color.WHITE)
+            setTextColor(cFg)
             setHintTextColor(0xFF888888.toInt())
             hint = "Tìm hoặc nhập trang web phim"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setSelectAllOnFocus(true)
             setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(0xFF272727.toInt()) }
+            background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(cBox) }
             setOnEditorActionListener { _, id, ev ->
                 if (id == EditorInfo.IME_ACTION_GO || ev?.keyCode == KeyEvent.KEYCODE_ENTER) {
                     go(text.toString()); hideKeyboard(); true
@@ -162,7 +168,6 @@ class BrowserActivity : Activity() {
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
         gestures = GestureHelper(this, root, { gestureZone() }, { web.evaluateJavascript("__vtaSeek($it)", null) })
         setContentView(root)
-        window.statusBarColor = 0xFF0F0F0F.toInt()
 
         with(web.settings) {
             javaScriptEnabled = true
@@ -268,7 +273,7 @@ class BrowserActivity : Activity() {
         web.webChromeClient = chrome
 
         web.setDownloadListener { url, _, cd, mime, _ ->
-            toast("Không tải file trong WebAK: " + URLUtil.guessFileName(url, cd, mime))
+            toast("Không tải file trong AK: " + URLUtil.guessFileName(url, cd, mime))
         }
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
@@ -281,7 +286,7 @@ class BrowserActivity : Activity() {
     private fun iconBtn(t: String, onClick: () -> Unit) = TextView(this).apply {
         text = t
         textSize = 22f
-        setTextColor(Color.WHITE)
+        setTextColor(cFg)
         gravity = Gravity.CENTER
         setPadding(dp(10), dp(4), dp(10), dp(4))
         setOnClickListener { onClick() }
@@ -342,10 +347,20 @@ class BrowserActivity : Activity() {
         val home = url == null || url.startsWith(HOME_BASE) || url == "about:blank"
         urlBox.setText(if (home) "" else url)
         star.text = if (!home && bookmarks().any { it.optString("u") == url }) "★" else "☆"
-        star.setTextColor(if (star.text.toString() == "★") 0xFFFFC107.toInt() else Color.WHITE)
+        star.setTextColor(if (star.text.toString() == "★") 0xFFFFC107.toInt() else cFg)
     }
 
     private fun bookmarks(): List<JSONObject> {
+        if (!prefs.getBoolean("web_bm_seed", false)) {
+            // Web phim chính thống có sẵn; xoá bớt hoặc ghim thêm web khác bằng nút ☆
+            val seed = listOf(
+                "https://fptplay.vn" to "FPT Play", "https://vieon.vn" to "VieON", "https://tv360.vn" to "TV360",
+                "https://galaxyplay.vn" to "Galaxy Play", "https://www.iq.com" to "iQIYI", "https://wetv.vip" to "WeTV",
+                "https://www.netflix.com" to "Netflix", "https://pops.vn" to "POPS", "https://www.bilibili.tv/vi" to "Bilibili",
+                "https://mytv.com.vn" to "MyTV"
+            ).map { JSONObject().put("u", it.first).put("t", it.second) }
+            prefs.edit().putString("web_bm", JSONArray(seed).toString()).putBoolean("web_bm_seed", true).apply()
+        }
         val a = try { JSONArray(prefs.getString("web_bm", "[]")) } catch (_: Exception) { JSONArray() }
         return (0 until a.length()).map { a.getJSONObject(it) }
     }
@@ -377,23 +392,25 @@ class BrowserActivity : Activity() {
                 "<span>${esc(t)}</span></a>"
         }
         val empty = if (tiles.isEmpty())
-            "<p class='hint'>Vào web phim anh hay xem rồi bấm ☆ trên thanh địa chỉ để ghim ra đây.</p>" else ""
+            "<p class='hint'>Vào web phim em hay xem rồi bấm ☆ trên thanh địa chỉ để ghim ra đây.</p>" else
+            "<p class='hint small'>Muốn thêm web phim khác: vào web đó rồi bấm ☆ trên thanh địa chỉ. Bấm ⋮ → Quản lý dấu trang để xoá bớt.</p>"
+        val bg = if (dark) "#0f0f0f" else "#ffffff"
+        val fg = if (dark) "#ffffff" else "#111111"
+        val tile = if (dark) "#272727" else "#f0f0f0"
+        val muted = if (dark) "#888888" else "#777777"
         val html = """<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>
 <style>
-body{margin:0;background:#0f0f0f;color:#fff;font-family:sans-serif;padding:28px 16px}
-h1{font-size:26px;margin:24px 0 4px;text-align:center}h1 b{color:#e62117}
-.sub{text-align:center;color:#999;font-size:13px;margin-bottom:22px}
-form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;padding:14px 18px;font-size:16px;background:#272727;color:#fff;outline:none}
-.g{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.t{display:flex;flex-direction:column;align-items:center;text-decoration:none;color:#ddd;font-size:12px;text-align:center}
-.t img{width:48px;height:48px;border-radius:14px;background:#272727;padding:8px;box-sizing:border-box;margin-bottom:6px}
-.t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:76px}
-.hint{color:#888;text-align:center;font-size:14px;line-height:1.5}
-.f{position:fixed;bottom:14px;left:0;right:0;text-align:center;color:#555;font-size:11px}
+body{margin:0;background:$bg;color:$fg;font-family:sans-serif;padding:24px 16px 60px}
+h1{font-size:30px;margin:18px 0 4px;text-align:center}h1 b{background:#e2211e;color:#fff;border-radius:10px;padding:2px 12px}
+.sub{text-align:center;color:$muted;font-size:13px;margin:10px 0 24px}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 10px}
+.t{display:flex;flex-direction:column;align-items:center;text-decoration:none;color:$fg;font-size:12px;text-align:center}
+.t img{width:54px;height:54px;border-radius:16px;background:$tile;padding:10px;box-sizing:border-box;margin-bottom:6px}
+.t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:78px}
+.hint{color:$muted;text-align:center;font-size:13px;line-height:1.5;margin-top:26px}
+.f{position:fixed;bottom:12px;left:0;right:0;text-align:center;color:$muted;font-size:11px}
 </style></head><body>
-<h1>Web<b>AK</b></h1><div class='sub'>Trình duyệt xem phim — chặn quảng cáo &amp; popup</div>
-<form onsubmit="location.href='https://www.google.com/search?q='+encodeURIComponent(this.q.value);return false">
-<input name='q' placeholder='Tìm phim trên Google…'></form>
+<h1><b>AK</b></h1><div class='sub'>Xem phim — chặn quảng cáo &amp; popup</div>
 <div class='g'>$tiles</div>$empty
 <div class='f'>HuskyTube bản ${MainActivity.VERSION} • © VTA Studio — Võ Thái Anh</div>
 </body></html>"""
@@ -405,16 +422,17 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
         val desk = prefs.getBoolean("web_desktop", false)
         val ad = prefs.getBoolean("web_adblock", true)
         val items = arrayOf(
-            "⌂  Trang chủ WebAK",
+            "⌂  Trang chủ AK",
             "🪟  Cửa sổ nổi ngay",
             "🔄  Tải lại trang",
             "⭐  Quản lý dấu trang",
             "🛡  Chặn quảng cáo, popup, chuyển hướng: " + (if (ad) "Bật" else "Tắt"),
             "🖥  Chế độ máy tính: " + (if (desk) "Bật" else "Tắt"),
-            "🧹  Xoá lịch sử & cookie"
+            "🧹  Xoá lịch sử & cookie",
+            "🌗  Giao diện: ${ThemeUtil.label(this)}"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("WebAK")
+            .setTitle("AK")
             .setItems(items) { _, w ->
                 when (w) {
                     0 -> showHome()
@@ -432,6 +450,7 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
                         CookieManager.getInstance().removeAllCookies(null)
                         toast("Đã xoá")
                     }
+                    7 -> ThemeUtil.pick(this)
                 }
             }.show()
     }
@@ -568,7 +587,7 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
                 updateKeepScreen(); updatePip()
                 if (isPlaying) Player.target = WeakReference(web)
                 if (Player.target?.get() === web) {
-                    val t = title.ifBlank { web.title ?: "WebAK" }
+                    val t = title.ifBlank { web.title ?: "AK" }
                     val svc = PlaybackService.instance
                     if (svc != null) svc.update(isPlaying, t) else if (isPlaying) Player.startService(this@BrowserActivity, t)
                 }

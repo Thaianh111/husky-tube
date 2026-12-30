@@ -47,9 +47,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.4 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v1.5 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
- * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt WebAK.
+ * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK.
  */
 class MainActivity : Activity() {
 
@@ -58,7 +58,7 @@ class MainActivity : Activity() {
     private var mini: WebView? = null              // video đang thu nhỏ (trình phát mini)
     private lateinit var miniBox: FrameLayout
     private lateinit var miniBtns: View
-    private lateinit var chip: TextView            // nút WebAK dự phòng nếu không gắn được vào thanh YouTube
+    private lateinit var chip: TextView            // nút AK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
     private lateinit var prefs: SharedPreferences
     private lateinit var injectJs: String
@@ -78,7 +78,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.4"
+        const val VERSION = "1.5"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -98,13 +98,14 @@ class MainActivity : Activity() {
     // ===================================================================== khởi tạo
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        ThemeUtil.apply(this)
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("husky", MODE_PRIVATE)
         injectJs = assets.open("vta_inject.js").bufferedReader().use { it.readText() }
         docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         CookieManager.getInstance().setAcceptCookie(true)
 
-        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root = FrameLayout(this).apply { setBackgroundColor(if (ThemeUtil.isDark(this@MainActivity)) Color.BLACK else Color.WHITE) }
         web = makeWeb()
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
 
@@ -112,7 +113,7 @@ class MainActivity : Activity() {
         root.addView(miniBox)
 
         chip = TextView(this).apply {
-            text = "WebAK"
+            text = "AK"
             setTextColor(Color.WHITE)
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
@@ -174,7 +175,7 @@ class MainActivity : Activity() {
                 val host = req.url.host ?: return false
                 if (host.contains("youtube.com") || host.contains("google.com") || host.contains("youtu.be") ||
                     host.contains("gstatic.com") || host.contains("googleusercontent.com")) return false
-                // link ngoài → mở trong WebAK
+                // link ngoài → mở trong AK
                 startActivity(Intent(this@MainActivity, BrowserActivity::class.java).setData(req.url))
                 return true
             }
@@ -311,9 +312,13 @@ class MainActivity : Activity() {
         val list = watch.copyBackForwardList()
         val back = if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1).url else HOME
 
+        val wasPlaying = playing
+        watch.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
         root.removeView(watch)
         miniBox.addView(watch, 0, FrameLayout.LayoutParams(-1, -1))
-        watch.evaluateJavascript("__vtaBig(true,true)", null)
+        watch.onResume(); watch.resumeTimers()
+        watch.evaluateJavascript("window.__vtaBig&&__vtaBig(true,true)", null)
+        if (wasPlaying) resumeSoon(watch)
         mini = watch
         Player.target = WeakReference(watch)
 
@@ -336,10 +341,21 @@ class MainActivity : Activity() {
         old.destroy()
         miniBox.removeView(m)
         miniBox.visibility = View.GONE
+        val wasPlaying = playing
+        m.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
         root.addView(m, 0, FrameLayout.LayoutParams(-1, -1))
-        m.evaluateJavascript("__vtaBig(false,false)", null)
+        m.onResume(); m.resumeTimers()
+        m.evaluateJavascript("window.__vtaBig&&__vtaBig(false,false)", null)
         web = m
         mini = null
+        if (wasPlaying) resumeSoon(m)
+        chip.bringToFront(); gestures.bringToFront()
+    }
+
+    /** Gắn WebView sang chỗ khác đôi khi làm video dừng → tự phát lại. */
+    private fun resumeSoon(w: WebView) {
+        for (ms in longArrayOf(250, 700, 1500, 3000))
+            main.postDelayed({ if (mini === w || web === w) w.evaluateJavascript("window.__vtaResume&&__vtaResume()", null) }, ms)
     }
 
     fun closeMini() {
@@ -407,7 +423,7 @@ class MainActivity : Activity() {
             fullView != null -> chromeOf(web).onHideCustomView()
             fakeFull -> setFakeFull(false)
             // đang xem video mà bấm Back → thu nhỏ như app gốc
-            mini == null && playing && hasVideo() && url.contains("/watch") -> minimize()
+            mini == null && hasVideo() && url.contains("/watch") -> minimize()
             web.canGoBack() -> web.goBack()
             else -> moveTaskToBack(true)
         }
@@ -512,7 +528,8 @@ class MainActivity : Activity() {
         val left = if (sleepAt > System.currentTimeMillis())
             "còn ${((sleepAt - System.currentTimeMillis()) / 60000) + 1} phút" else "Tắt"
         val items = arrayOf(
-            "🌐  Mở WebAK (trình duyệt xem phim)",
+            "🌐  Mở AK (trình duyệt xem phim)",
+            "🌗  Giao diện: ${ThemeUtil.label(this)}",
             "🪟  Cửa sổ nổi ngay",
             "⏰  Hẹn giờ tắt nhạc: $left",
             "⏭  Bỏ qua đoạn tài trợ trong video: ${sw("sponsor")}",
@@ -527,16 +544,17 @@ class MainActivity : Activity() {
             .setItems(items) { _, w ->
                 when (w) {
                     0 -> openWeb()
-                    1 -> if (!enterPip()) toast("Mở một video trước đã nhé")
-                    2 -> sleepMenu()
-                    3 -> flip("sponsor")
-                    4 -> { flip("pip"); updatePip() }
-                    5 -> flip("gesture")
-                    6 -> flip("rotate")
-                    7 -> web.reload()
-                    8 -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    1 -> ThemeUtil.pick(this)
+                    2 -> if (!enterPip()) toast("Mở một video trước đã nhé")
+                    3 -> sleepMenu()
+                    4 -> flip("sponsor")
+                    5 -> { flip("pip"); updatePip() }
+                    6 -> flip("gesture")
+                    7 -> flip("rotate")
+                    8 -> web.reload()
+                    9 -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("HuskyTube bản $VERSION")
-                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, kèm trình duyệt xem phim WebAK.\n\n© VTA Studio — Võ Thái Anh")
+                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
                         .setPositiveButton("OK", null).show()
                 }
             }.show()
@@ -590,7 +608,7 @@ class MainActivity : Activity() {
         fun onState(isPlaying: Boolean, title: String) {
             main.post {
                 // đang có video mini mà mở video khác ở trang chính → tắt mini
-                if (isPlaying && owner === web && mini != null) closeMini()
+                if (isPlaying && owner === web && mini != null && (web.url ?: "").let { it.contains("/watch") || it.contains("/shorts") }) closeMini()
                 if (owner !== pw()) return@post
                 playing = isPlaying
                 if (isPlaying) Player.target = WeakReference(owner)
