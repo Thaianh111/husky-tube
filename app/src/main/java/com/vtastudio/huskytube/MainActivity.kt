@@ -165,6 +165,8 @@ class MainActivity : Activity() {
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                 val host = req.url.host ?: return null
                 val path = req.url.path ?: ""
+                if (path == "/vtamock.webm") return WebResourceResponse("video/webm", null, assets.open("mock.webm"))
+                if (req.isForMainFrame && req.url.query?.contains("vtamock") == true) return WebResourceResponse("text/html", "utf-8", assets.open("mock.html"))
                 val blocked = BLOCK_HOSTS.any { host == it || host.endsWith(".$it") } ||
                     (host.contains("youtube.com") && BLOCK_PATHS.any { path.contains(it) })
                 return if (blocked) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null

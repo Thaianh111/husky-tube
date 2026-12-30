@@ -36,16 +36,21 @@ print(adb('shell dumpsys webviewupdate').stdout.decode()[:400])
 print(adb('shell wm size').stdout, adb('shell wm density').stdout)
 adb(f'shell pm grant {P} android.permission.POST_NOTIFICATIONS')
 adb('logcat -c')
-adb(f'shell am start -n {P}/.MainActivity -a android.intent.action.VIEW -d "https://m.youtube.com/results?search_query=big+buck+bunny"')
-time.sleep(30); shot('search'); state('search')
-print('CLICK',js("(()=>{let a=[...document.querySelectorAll('a[href*=\"/watch\"]')][0];if(!a)return 'none';a.click();return a.href})()"))
-time.sleep(15); shot('watch'); state('watch'); log('watch')
-js("(()=>{let v=document.querySelector('video');v&&v.play()})()"); time.sleep(5); shot('watch2')
-W,H=1080,2400
-adb('shell input swipe 540 450 560 1300 500'); time.sleep(2); shot('swiped'); time.sleep(8); shot('swiped-later'); state('swiped'); log('swipe')
-adb(f'shell am force-stop {P}')
-adb(f'shell am start -n {P}/.MainActivity -a android.intent.action.VIEW -d "https://m.youtube.com/results?search_query=big+buck+bunny"')
-time.sleep(20)
-js("(()=>{let a=[...document.querySelectorAll('a[href*=\"/watch\"]')][0];a&&a.click()})()"); time.sleep(15)
-adb('shell input keyevent 4'); time.sleep(2); shot('back'); time.sleep(8); shot('back-later'); state('back'); log('back')
-adb('shell input keyevent 3'); time.sleep(4); shot('home'); log('home')
+
+def start(u):
+    adb(f'shell am force-stop {P}'); adb('logcat -c')
+    adb(f'shell am start -n {P}/.MainActivity -a android.intent.action.VIEW -d "{u}"')
+TT="""(()=>{try{document.createElement('div').innerHTML='<b>x</b>';return 'innerHTML OK'}catch(e){return 'innerHTML BLOCKED '+e}})()"""
+HD="""JSON.stringify({webak:!!document.getElementById('vta-webak'),css:!!document.getElementById('vta-css'),logo:[...document.querySelectorAll('ytm-home-logo,.mobile-topbar-header-content a,header a,ytm-mobile-topbar-renderer a')].map(e=>e.outerHTML.slice(0,200)),hdr:(document.querySelector('ytm-mobile-topbar-renderer,header')||{outerHTML:'none'}).outerHTML.slice(0,1500)})"""
+def info(tag):
+    print('STATE TT',tag,js(TT),flush=True); print('STATE HD',tag,js(HD),flush=True)
+for tag,u in (('realhome','https://m.youtube.com/'),('realwatch','https://m.youtube.com/watch?v=aqz-KE-bpKQ')):
+    start(u); time.sleep(22); shot(tag); info(tag); log(tag)
+def openmock():
+    start('https://m.youtube.com/?vtamock=1'); time.sleep(8)
+    js("document.getElementById('go').click()"); time.sleep(4)
+openmock(); shot('mock-watch'); state('mock-watch')
+adb('shell input swipe 540 450 560 1300 500'); time.sleep(2); shot('mock-swiped'); time.sleep(5); shot('mock-swiped-later'); state('mock-swiped'); log('mock-swipe')
+adb('shell input keyevent 3'); time.sleep(4); shot('mock-swiped-home'); log('mini-home')
+openmock(); adb('shell input keyevent 4'); time.sleep(6); shot('mock-back'); state('mock-back'); log('mock-back')
+openmock(); adb('shell input keyevent 3'); time.sleep(5); shot('mock-home'); state('mock-home'); log('mock-home')

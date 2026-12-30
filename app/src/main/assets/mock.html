@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock - YouTube</title><style>
+body{margin:0;background:#fff;font-family:sans-serif}
+ytm-mobile-topbar-renderer{display:block;position:fixed;top:0;left:0;right:0;height:48px;background:#fff;z-index:4}
+.mobile-topbar-header-content{display:flex;align-items:center;height:48px}
+#player-container-id{position:fixed;top:48px;left:0;width:100%;z-index:3;display:none;background:#000}
+.watch #player-container-id{display:block}.player-size{position:relative;padding-bottom:56.25%}
+.html5-video-player{position:absolute;inset:0;overflow:hidden}.html5-video-container{position:relative}
+video{position:absolute;width:412px;height:232px}
+#c{padding-top:300px}
+</style></head><body><ytm-mobile-topbar-renderer><header><div class="mobile-topbar-header-content"><ytm-home-logo><a href="/">YouTube</a></ytm-home-logo></div></header></ytm-mobile-topbar-renderer>
+<div id="player-container-id" class="player-container sticky-player"><div id="player" class="player-api player-size"><div id="movie_player" class="html5-video-player"><div class="html5-video-container"><video class="video-stream html5-main-video" playsinline loop></video></div></div></div></div>
+<div id="c"><a id="go" href="#">OPEN VIDEO</a><p id="where"></p></div>
+<script>
+function r(){var w=location.pathname=='/watch';document.documentElement.className=w?'watch':'';document.getElementById('where').textContent=location.href;
+var v=document.querySelector('video');if(w){if(!v.src)v.src='/vtamock.webm';v.play()}else v.pause()}
+document.getElementById('go').onclick=function(e){e.preventDefault();history.pushState({},'','/watch?v=aaaaaaaaaaa&vtamock=1');r()};window.onpopstate=r;r();
+</script></body></html>
