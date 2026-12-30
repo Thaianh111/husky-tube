@@ -44,13 +44,12 @@ TT="""(()=>{try{document.createElement('div').innerHTML='<b>x</b>';return 'inner
 HD="""JSON.stringify({webak:!!document.getElementById('vta-webak'),css:!!document.getElementById('vta-css'),logo:[...document.querySelectorAll('ytm-home-logo,.mobile-topbar-header-content a,header a,ytm-mobile-topbar-renderer a')].map(e=>e.outerHTML.slice(0,200)),hdr:(document.querySelector('ytm-mobile-topbar-renderer,header')||{outerHTML:'none'}).outerHTML.slice(0,1500)})"""
 def info(tag):
     print('STATE TT',tag,js(TT),flush=True); print('STATE HD',tag,js(HD),flush=True)
-for tag,u in (('realhome','https://m.youtube.com/'),('realwatch','https://m.youtube.com/watch?v=aqz-KE-bpKQ')):
-    start(u); time.sleep(22); shot(tag); info(tag); log(tag)
-def openmock():
-    start('https://m.youtube.com/?vtamock=1'); time.sleep(8)
-    js("document.getElementById('go').click()"); time.sleep(4)
-openmock(); shot('mock-watch'); state('mock-watch')
-adb('shell input swipe 540 450 560 1300 500'); time.sleep(2); shot('mock-swiped'); time.sleep(5); shot('mock-swiped-later'); state('mock-swiped'); log('mock-swipe')
-adb('shell input keyevent 3'); time.sleep(4); shot('mock-swiped-home'); log('mini-home')
-openmock(); adb('shell input keyevent 4'); time.sleep(6); shot('mock-back'); state('mock-back'); log('mock-back')
-openmock(); adb('shell input keyevent 3'); time.sleep(5); shot('mock-home'); state('mock-home'); log('mock-home')
+
+ERR="""JSON.stringify({err:window.__e||null,lastPlay:window.__lastPlay,vta:!!window.VTA,init:!!window.__vtaInit,visible:[...document.querySelectorAll('*')].filter(e=>/youtube/i.test(e.getAttribute('aria-label')||'')).map(e=>e.outerHTML.slice(0,160)).slice(0,6)})"""
+start('https://m.youtube.com/'); time.sleep(45)
+for k in range(2):
+  for tag,u in (('realhome','https://m.youtube.com/'),('realwatch','https://m.youtube.com/watch?v=aqz-KE-bpKQ')):
+    start(u); time.sleep(5)
+    js("window.addEventListener('error',e=>{window.__e=(window.__e||[]);window.__e.length<5&&window.__e.push(e.message)})")
+    time.sleep(22); shot(tag); info(tag); print('STATE ERR',tag,js(ERR)); state(tag); log(tag)
+    print('STATE CRASH',adb('logcat -d -b crash').stdout.decode(errors='replace')[-600:].replace('\n',' | '))
