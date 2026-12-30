@@ -13,5 +13,5 @@ video{position:absolute;width:412px;height:232px}
 <script>
 function r(){var w=location.pathname=='/watch';document.documentElement.className=w?'watch':'';document.getElementById('where').textContent=location.href;
 var v=document.querySelector('video');if(w){if(!v.src)v.src='/vtamock.webm';v.play()}else v.pause()}
-document.getElementById('go').onclick=function(e){e.preventDefault();history.pushState({},'','/watch?v=vtaTest_001&vtamock=1');r()};window.onpopstate=r;r();
+document.getElementById('go').onclick=function(e){e.preventDefault();history.pushState({},'','/watch?v=vtaTest_001&vtamock=1');r()};window.onpopstate=r;r();window.addEventListener('resize',function(){window.__rs=(window.__rs||0)+1;document.querySelector('video').pause()});
 </script></body></html>

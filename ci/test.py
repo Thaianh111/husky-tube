@@ -55,7 +55,36 @@ T="(()=>{let v=document.querySelector('video');return location.pathname+' paused
 def times(tag):
     print('STATE T',tag,[js(T,i) for i in range(len([p for p in pages() if p.get('type')=='page']))],flush=True)
 
-openmock(); adb('shell input tap 67 336'); time.sleep(5); shot('button'); times('button')
-adb('shell input keyevent 3'); time.sleep(4); shot('button-home'); times('button-home')
-adb('shell input keyevent 26'); time.sleep(8); times('screen-off'); log('btn')
-print('STATE CRASH',adb('logcat -d -b crash').stdout.decode(errors='replace')[-600:].replace('\n',' | '))
+
+T="(()=>{let v=document.querySelector('video');return location.pathname+' paused='+v.paused+' t='+v.currentTime.toFixed(1)+' resize='+(window.__rs||0)+' '+innerWidth+'x'+innerHeight+(document.hidden?' HIDDEN':'')})()"
+D="window.__vtaDump&&__vtaDump().split('\\n').join(' ; ')"
+def dump(tag):
+    for i in range(len([p for p in pages() if p.get('type')=='page'])): print('STATE DUMP',tag,i,js(D,i),flush=True)
+def pauseall():
+    for i in range(len([p for p in pages() if p.get('type')=='page'])): js("document.querySelector('video').pause()",i)
+openmock(); times('watch')
+adb('shell input tap 67 336'); time.sleep(4); shot('mini'); times('mini')
+pauseall(); time.sleep(3); times('mini-sau-khi-trang-tu-dung')
+adb('shell input swipe 700 2000 300 1200 400'); time.sleep(1); shot('mini-keo')
+adb('shell input tap 300 1130'); time.sleep(2); shot('sau-tap')
+adb('shell input keyevent 3'); time.sleep(5); shot('mini-home'); times('mini-home')
+adb('shell input keyevent 26'); time.sleep(8); times('mini-home-tat-man')
+adb('shell input keyevent 26'); time.sleep(1); adb('shell input keyevent 82'); time.sleep(3); shot('mo-man')
+adb(f'shell am start -n {P}/.MainActivity'); time.sleep(4); shot('mini-ve-app'); times('mini-ve-app'); dump('A')
+openmock(); adb('shell input keyevent 3'); time.sleep(5); shot('home'); times('home')
+adb('shell input keyevent 26'); time.sleep(8); times('home-tat-man')
+adb('shell input keyevent 26'); time.sleep(1); adb('shell input keyevent 82'); time.sleep(3)
+adb(f'shell am start -n {P}/.MainActivity'); time.sleep(4); shot('home-ve-app'); times('home-ve-app')
+adb('shell input keyevent 26'); time.sleep(20); times('tat-man-trong-app'); 
+adb('shell input keyevent 26'); time.sleep(1); adb('shell input keyevent 82'); time.sleep(3); shot('mo-lai')
+adb('shell input keyevent 3'); time.sleep(4)
+b=adb("shell dumpsys activity activities").stdout.decode(errors='replace')
+import re
+m=[l for l in b.splitlines() if 'pinned' in l and 'Rect(' in l][:2]; print('STATE PIN',m)
+r=re.search(r'Rect\((\d+), (\d+) - (\d+), (\d+)\)',' '.join(m))
+if r:
+    x1,y1,x2,y2=map(int,r.groups()); adb(f'shell input tap {(x1+x2)//2} {(y1+y2)//2}'); time.sleep(1); shot('pip-menu')
+    b=adb("shell dumpsys activity activities").stdout.decode(errors='replace'); r=re.search(r'Rect\((\d+), (\d+) - (\d+), (\d+)\)',' '.join([l for l in b.splitlines() if 'pinned' in l and 'Rect(' in l][:2])) or r
+    x1,y1,x2,y2=map(int,r.groups()); adb(f'shell input tap {x2-50} {y1+50}'); time.sleep(4); shot('pip-dong'); times('pip-dong')
+dump('B'); log('end')
+print('STATE CRASH',adb('logcat -d -b crash').stdout.decode(errors='replace')[-900:].replace('\n',' | '))
