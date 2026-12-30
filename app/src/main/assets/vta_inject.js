@@ -1,9 +1,40 @@
-// HuskyTube v1.6 — VTA Studio (Võ Thái Anh)
+// HuskyTube v1.7 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo, giữ phát khi tắt màn hình,
 // dọn giao diện cho giống app gốc, bỏ qua đoạn tài trợ, báo vị trí video cho cử chỉ vuốt.
 (function () {
   if (window.__vtaInit) return;
   window.__vtaInit = true;
+
+  // ---------- 0) Giữ phát khi ở nền + nhật ký để tìm lỗi (không ghi tên hay mã video) ----------
+  var bg = false, want = false, log = [];
+  function note(m) {
+    log.push(new Date().toTimeString().slice(0, 8) + ' ' + location.pathname + ' ' + m);
+    if (log.length > 80) log.shift();
+  }
+  var mp = HTMLMediaElement.prototype, rawPlay = mp.play, rawPause = mp.pause;
+  function play(v) { var p = rawPlay.call(v); if (p && p.catch) p.catch(function (e) { note('play lỗi ' + e.name); }); }
+  mp.pause = function () {
+    // Ở nền mà người dùng chưa bấm dừng thì trang không được tự dừng video
+    if (bg && want && !this.ended) {
+      note('chặn trang tự dừng ' + String(new Error().stack).split('\n').slice(2, 4).join(' ').replace(/https?:\S*\//g, '').slice(0, 120));
+      return;
+    }
+    return rawPause.call(this);
+  };
+  mp.play = function () {
+    // Đang có ô nhỏ: không cho video xem trước ở trang chủ chạy, nó giành loa làm ô nhỏ bị dừng
+    var feed = !/^\/(watch|shorts|live)/.test(location.pathname);
+    try {
+      if (feed && window.VTA && VTA.miniOn()) return Promise.reject(new DOMException('mini', 'NotAllowedError'));
+    } catch (e) {}
+    return rawPlay.call(this);
+  };
+  ['play', 'playing', 'pause', 'ended', 'error', 'stalled', 'waiting'].forEach(function (t) {
+    document.addEventListener(t, function (e) {
+      var v = e.target;
+      if (v && v.tagName === 'VIDEO') note(t + ' t=' + v.currentTime.toFixed(1) + ' rs=' + v.readyState + ' bg=' + bg + ' want=' + want);
+    }, true);
+  });
 
   function cfg() {
     try { return JSON.parse(VTA.cfg()); } catch (e) { return { sponsor: true }; }
@@ -229,8 +260,8 @@
   }, 300);
 
   // ---------- Hàm cho app gọi ----------
-  window.__vtaPlay = function () { window.__vtaUserPaused = false; var v = document.querySelector('video'); if (v) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } };
-  window.__vtaPause = function () { window.__vtaUserPaused = true; var v = document.querySelector('video'); if (v) v.pause(); };
+  window.__vtaPlay = function () { want = true; var v = document.querySelector('video'); if (v) play(v); };
+  window.__vtaPause = function () { want = false; note('người dùng dừng'); var v = document.querySelector('video'); if (v) rawPause.call(v); };
   window.__vtaToggle = function () { var v = document.querySelector('video'); if (!v) return; if (v.paused) window.__vtaPlay(); else window.__vtaPause(); };
   window.__vtaSeek = function (s) { var v = document.querySelector('video'); if (v) v.currentTime = Math.max(0, v.currentTime + s); };
   window.__vtaTime = function () { var v = document.querySelector('video'); return v ? [v.currentTime, v.duration || 0] : [0, 0]; };
@@ -239,15 +270,18 @@
     h.toggleAttribute('data-vta-big', !!on); h.toggleAttribute('data-vta-pip', !!(on && pip));
     window.dispatchEvent(new Event('resize'));
   };
-  window.__vtaRemember = function () {
-    var v = document.querySelector('video');
-    window.__vtaUserPaused = false;
-    window.__vtaWasPlaying = !!(v && !v.paused && !v.ended);
+  // Trạng thái nền do app báo: tắt màn hình, cửa sổ nổi, ô nhỏ. Đã ở nền rồi thì giữ nguyên ý định phát/dừng cũ.
+  window.__vtaBg = function (on, playing) {
+    if (on && !bg) want = !!playing;
+    bg = !!on;
+    note('bg=' + bg + ' want=' + want);
+    if (!bg) return;
+    [150, 500, 1200, 2500, 5000, 8000].forEach(function (ms) {
+      setTimeout(function () {
+        var v = document.querySelector('video');
+        if (bg && want && v && v.paused && !v.ended) { note('tự phát lại'); play(v); }
+      }, ms);
+    });
   };
-  window.__vtaResume = function () {
-    var v = document.querySelector('video');
-    if (v && window.__vtaWasPlaying && !window.__vtaUserPaused && v.paused && !v.ended) {
-      var p = v.play(); if (p && p.catch) p.catch(function () {});
-    }
-  };
+  window.__vtaDump = function () { return log.join('\n'); };
 })();

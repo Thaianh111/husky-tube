@@ -19,7 +19,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -491,10 +490,14 @@ h1{font-size:30px;margin:18px 0 4px;text-align:center}h1 b{background:#e2211e;co
         if (!inPip) { web.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null); keepPlaying() }
     }
 
+    private var stopped = false
+
+    override fun onStart() { super.onStart(); stopped = false }
+
     override fun onStop() {
         super.onStop()
-        val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-        if (inPip && screenOn) web.evaluateJavascript("window.__vtaPause&&__vtaPause()", null) else keepPlaying()
+        stopped = true
+        keepPlaying()
     }
 
     private fun keepPlaying() {
@@ -551,6 +554,7 @@ h1{font-size:30px;margin:18px 0 4px;text-align:center}h1 b{background:#e2211e;co
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+        if (!inPip && stopped) web.evaluateJavascript("window.__vtaPause&&__vtaPause()", null)   // bấm X đóng cửa sổ nổi
         gestures.hud.visibility = View.GONE
         bar.visibility = if (inPip) View.GONE else View.VISIBLE
         if (inPip && fullView == null) {
