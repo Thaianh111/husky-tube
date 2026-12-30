@@ -30,7 +30,7 @@ import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
 
 /**
- * Husky Tube v1.0 — VTA Studio (Võ Thái Anh)
+ * Husky Tube v1.1 — VTA Studio (Võ Thái Anh)
  * Xem YouTube không quảng cáo, tắt màn hình vẫn nghe.
  */
 class MainActivity : Activity() {
@@ -72,7 +72,7 @@ class MainActivity : Activity() {
         injectJs = assets.open("vta_inject.js").bufferedReader().use { it.readText() }
 
         root = FrameLayout(this)
-        web = WebView(this)
+        web = BgWebView(this)
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
 
@@ -152,7 +152,7 @@ class MainActivity : Activity() {
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         else web.loadUrl(urlFrom(intent) ?: HOME)
 
-        Toast.makeText(this, "Husky Tube bản 1.0 • VTA Studio", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Husky Tube bản 1.1 • VTA Studio", Toast.LENGTH_SHORT).show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -192,7 +192,33 @@ class MainActivity : Activity() {
     }
 
     // CHÚ Ý: không gọi web.onPause()/pauseTimers() ở đây → tắt màn hình vẫn phát.
-    override fun onPause() { super.onPause() }
+    override fun onPause() {
+        super.onPause()
+        web.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
+        keepPlaying()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        keepPlaying()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web.onResume(); web.resumeTimers()
+        // Bật dịch vụ nền ngay khi app đang mở (Android không cho bật lúc đã tắt màn hình).
+        if (PlaybackService.instance == null) {
+            val i = Intent(this, PlaybackService::class.java)
+            try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i) } catch (_: Exception) {}
+        }
+    }
+
+    /** Nếu video đang phát mà bị dừng do tắt màn hình → cho phát lại. */
+    private fun keepPlaying() {
+        for (ms in longArrayOf(400, 1200, 2500, 5000)) {
+            main.postDelayed({ web.evaluateJavascript("window.__vtaResume&&__vtaResume()", null) }, ms)
+        }
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -204,6 +230,16 @@ class MainActivity : Activity() {
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()
+    }
+
+    /** WebView luôn tưởng mình đang hiện trên màn hình → không tự dừng video khi tắt màn hình. */
+    class BgWebView(ctx: android.content.Context) : WebView(ctx) {
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            if (visibility != View.GONE) super.onWindowVisibilityChanged(View.VISIBLE)
+        }
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, View.VISIBLE)
+        }
     }
 
     /** Cầu nối JS → app. */

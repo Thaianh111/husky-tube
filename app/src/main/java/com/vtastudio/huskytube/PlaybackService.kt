@@ -37,7 +37,7 @@ class PlaybackService : Service() {
     private lateinit var session: MediaSessionCompat
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
-    private var playing = true
+    private var playing = false
     private var title = "Husky Tube"
 
     override fun onBind(intent: Intent?): IBinder? = null

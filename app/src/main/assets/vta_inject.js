@@ -1,4 +1,4 @@
-// Husky Tube v1.0 — VTA Studio (Võ Thái Anh)
+// Husky Tube v1.1 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo + giữ phát khi tắt màn hình.
 (function () {
   if (window.__vtaInit) return;
@@ -98,7 +98,19 @@
   }, 300);
 
   // Hàm để app gọi từ thông báo / màn hình khoá.
-  window.__vtaPlay = function () { var v = document.querySelector('video'); if (v) v.play(); };
-  window.__vtaPause = function () { var v = document.querySelector('video'); if (v) v.pause(); };
+  window.__vtaPlay = function () { window.__vtaUserPaused = false; var v = document.querySelector('video'); if (v) v.play(); };
+  window.__vtaPause = function () { window.__vtaUserPaused = true; var v = document.querySelector('video'); if (v) v.pause(); };
+  // Ghi nhớ video đang phát lúc tắt màn hình, rồi tự phát lại nếu bị dừng ngang.
+  window.__vtaRemember = function () {
+    var v = document.querySelector('video');
+    window.__vtaUserPaused = false;
+    window.__vtaWasPlaying = !!(v && !v.paused && !v.ended);
+  };
+  window.__vtaResume = function () {
+    var v = document.querySelector('video');
+    if (v && window.__vtaWasPlaying && !window.__vtaUserPaused && v.paused && !v.ended) {
+      var p = v.play(); if (p && p.catch) p.catch(function () {});
+    }
+  };
   window.__vtaSeek = function (s) { var v = document.querySelector('video'); if (v) v.currentTime = Math.max(0, v.currentTime + s); };
 })();

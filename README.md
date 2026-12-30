@@ -1,4 +1,4 @@
-# Husky Tube — bản 1.0
+# Husky Tube — bản 1.1
 App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe.
 © VTA Studio — Võ Thái Anh
 
