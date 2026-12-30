@@ -1,4 +1,4 @@
-// HuskyTube v1.2 — VTA Studio (Võ Thái Anh)
+// HuskyTube v1.4 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo, giữ phát khi tắt màn hình,
 // dọn giao diện cho giống app gốc, bỏ qua đoạn tài trợ, báo vị trí video cho cử chỉ vuốt.
 (function () {
@@ -65,7 +65,10 @@
     'body{-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}' +
     'input,textarea{-webkit-user-select:text;user-select:text}' +
     // nút menu HuskyTube
-    '#vta-menu{background:none;border:0;padding:8px;margin:0 2px;display:flex;align-items:center;cursor:pointer}' +
+    '#vta-menu{background:none;border:0;padding:6px;margin:0;display:flex;align-items:center;cursor:pointer;flex:none}' +
+    '#vta-webak{background:none;border:0;padding:4px 6px;margin:0 0 0 6px;cursor:pointer;flex:none;' +
+    'font:700 19px/1 "YouTube Sans","Roboto",Arial,sans-serif;letter-spacing:-.5px;color:var(--yt-spec-text-primary,#fff)}' +
+    '#vta-webak span{color:#ff1f1f}' +
     '#vta-menu svg{width:24px;height:24px;fill:currentColor;color:var(--yt-spec-text-primary,#fff)}' +
     // cửa sổ nổi + toàn màn hình khi xoay ngang: video phủ hết
     'html.vta-big,html.vta-big body{overflow:hidden!important;background:#000!important}' +
@@ -93,39 +96,45 @@
     }
   }, true);
 
-  // ---------- 4) Thay nút "Mở ứng dụng" bằng nút menu HuskyTube ----------
+  // ---------- 4) Thanh trên cùng: chữ WebAK cạnh logo YouTube + nút cài đặt, ẩn "Mở ứng dụng" ----------
   var OPEN_APP = /^(mở ứng dụng|open app|mở ứng dụng youtube|tải ứng dụng|get the app)$/i;
   var GEAR = '<svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.9a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>';
+  var headerState = null;
+  function findLogo() {
+    return document.querySelector('ytm-home-logo') ||
+      document.querySelector('.mobile-topbar-header-content a[aria-label*="YouTube"]') ||
+      document.querySelector('ytm-mobile-topbar-renderer a[href="/"]') ||
+      document.querySelector('header a[href="/"]');
+  }
   function tidyUi() {
-    var nodes = document.querySelectorAll('button, a, ytm-button-renderer, yt-button-shape');
+    // ẩn nút "Mở ứng dụng"
+    var nodes = document.querySelectorAll('ytm-mobile-topbar-renderer button, ytm-mobile-topbar-renderer a, ytm-button-renderer, header button, header a');
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
-      if (n.__vtaSeen) continue;
       var t = (n.textContent || '').trim();
-      if (t && t.length < 30 && OPEN_APP.test(t)) {
-        var box = n.closest('ytm-button-renderer') || n;
-        box.style.display = 'none';
-        if (!document.getElementById('vta-menu') && box.parentNode) {
-          var b = document.createElement('button');
-          b.id = 'vta-menu';
-          b.setAttribute('aria-label', 'Cài đặt HuskyTube');
-          b.innerHTML = GEAR;
-          b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); try { VTA.openMenu(); } catch (x) {} });
-          box.parentNode.insertBefore(b, box);
-        }
-      }
-      n.__vtaSeen = true;
+      if (t && t.length < 30 && OPEN_APP.test(t)) (n.closest('ytm-button-renderer') || n).style.display = 'none';
     }
-    // trường hợp không có nút "Mở ứng dụng" (đã đăng nhập): gắn nút menu cạnh ô tìm kiếm
-    if (!document.getElementById('vta-menu')) {
-      var search = document.querySelector('ytm-mobile-topbar-renderer button[aria-label*="Tìm"], ytm-mobile-topbar-renderer button[aria-label*="Search"], .mobile-topbar-header-content button[aria-label*="Tìm"], .mobile-topbar-header-content button[aria-label*="Search"]');
-      var bar = search;
-      if (bar && search && search.parentNode) {
-        var b2 = document.createElement('button');
-        b2.id = 'vta-menu'; b2.innerHTML = GEAR;
-        b2.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); try { VTA.openMenu(); } catch (x) {} });
-        search.parentNode.insertBefore(b2, search);
+    var ok = !!document.getElementById('vta-webak');
+    if (!ok) {
+      var logo = findLogo();
+      if (logo && logo.parentNode) {
+        var w = document.createElement('button');
+        w.id = 'vta-webak';
+        w.innerHTML = 'Web<span>AK</span>';
+        w.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); try { VTA.openWeb(); } catch (x) {} }, true);
+        var g = document.createElement('button');
+        g.id = 'vta-menu';
+        g.setAttribute('aria-label', 'Cài đặt HuskyTube');
+        g.innerHTML = GEAR;
+        g.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); try { VTA.openMenu(); } catch (x) {} }, true);
+        logo.parentNode.insertBefore(g, logo.nextSibling);
+        logo.parentNode.insertBefore(w, logo.nextSibling);
+        ok = true;
       }
+    }
+    if (window.VTA && headerState !== ok) {
+      headerState = ok;
+      try { VTA.headerOk(headerState); } catch (e) {}
     }
   }
 

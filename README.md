@@ -1,4 +1,4 @@
-# HuskyTube — bản 1.3
+# HuskyTube — bản 1.4
 App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên.
 © VTA Studio — Võ Thái Anh
 
@@ -18,8 +18,8 @@ App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Androi
 - Cho phép Thông báo khi app hỏi.
 - RedMagic / Xiaomi / Oppo: Cài đặt → Pin → HuskyTube → "Không giới hạn".
 
-## Husky Web (từ bản 1.3)
-Trình duyệt xem phim nằm trong HuskyTube: nút bánh răng → "Trình duyệt xem phim", hoặc chạm lâu icon HuskyTube → "Husky Web".
+## WebAK — trình duyệt xem phim
+Trình duyệt xem phim nằm trong HuskyTube: nút bánh răng → "Trình duyệt xem phim", hoặc bấm chữ WebAK cạnh logo YouTube, hoặc chạm lâu icon HuskyTube → "WebAK".
 - Chặn quảng cáo, popup, tự nhảy sang web cá cược.
 - Vuốt sáng / âm lượng / tua trên khung phim, toàn màn hình, nghe nền, cửa sổ nổi.
 - Ghim web phim ra trang chủ bằng nút ☆. Chế độ máy tính cho web không có bản điện thoại.

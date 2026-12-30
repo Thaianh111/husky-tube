@@ -25,7 +25,9 @@ class GestureHelper(
     private val act: Activity,
     private val root: FrameLayout,
     private val zone: () -> Rect?,
-    private val onSeek: (Int) -> Unit
+    private val onSeek: (Int) -> Unit,
+    private val inline: () -> Boolean = { false },     // video đang nằm trong trang (chưa toàn màn hình)
+    private val onMinimize: () -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val d = act.resources.displayMetrics.density
@@ -44,7 +46,8 @@ class GestureHelper(
 
     private var sx = 0f
     private var sy = 0f
-    private var mode = -1     // 0 chưa rõ, 1 sáng, 2 âm lượng, 3 tua, -1 bỏ qua
+    private var mode = -1     // 0 chưa rõ, 1 sáng, 2 âm lượng, 3 tua, 4 kéo xuống thu nhỏ, -1 bỏ qua
+    private var mini = false
     private var base = 0f
     private var seek = 0
     private var z = Rect()
@@ -59,10 +62,23 @@ class GestureHelper(
                 mode = if (zz != null && zz.contains(ev.x.toInt(), ev.y.toInt()) &&
                     ev.y > dp(40) && ev.y < root.height - dp(40)) 0 else -1
                 sx = ev.x; sy = ev.y; z = zz ?: Rect()
+                mini = mode == 0 && inline()
             }
             MotionEvent.ACTION_MOVE -> if (mode >= 0) {
                 val dx = ev.x - sx
                 val dy = ev.y - sy
+                if (mode == 0 && mini && (abs(dx) > dp(18) || abs(dy) > dp(18))) {
+                    // Video trong trang: chỉ kéo xuống để thu nhỏ (giống app gốc), hướng khác để YouTube tự xử lý
+                    if (dy > 0 && abs(dy) > abs(dx)) {
+                        mode = 4
+                        val c = MotionEvent.obtain(ev); c.action = MotionEvent.ACTION_CANCEL
+                        sup(c); c.recycle()
+                    } else mode = -1
+                }
+                if (mode == 4) {
+                    if (dy > dp(70)) show("⤵  Thả tay để thu nhỏ") else show("⤵")
+                    return true
+                }
                 if (mode == 0 && (abs(dx) > dp(18) || abs(dy) > dp(18))) {
                     mode = if (abs(dy) > abs(dx)) (if (sx < z.centerX()) 1 else 2) else 3
                     base = when (mode) { 1 -> brightness(); 2 -> volume().toFloat(); else -> 0f }
@@ -73,6 +89,7 @@ class GestureHelper(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (mode > 0) {
                 if (mode == 3 && seek != 0) onSeek(seek)
+                if (mode == 4 && ev.actionMasked == MotionEvent.ACTION_UP && ev.y - sy > dp(70)) onMinimize()
                 mode = -1; seek = 0
                 main.removeCallbacks(hide); main.postDelayed(hide, 600)
                 return true

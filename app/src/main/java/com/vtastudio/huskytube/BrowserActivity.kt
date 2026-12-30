@@ -120,7 +120,14 @@ class BrowserActivity : Activity() {
             setPadding(dp(6), dp(6), dp(6), dp(6))
             setBackgroundColor(0xFF0F0F0F.toInt())
         }
-        bar.addView(iconBtn("⌂") { go(HOME) })
+        // chữ YouTube: bấm để quay về HuskyTube
+        bar.addView(TextView(this).apply {
+            text = android.text.Html.fromHtml("<b><font color='#FF1F1F'>▶</font> YouTube</b>", 0)
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setPadding(dp(8), dp(6), dp(6), dp(6))
+            setOnClickListener { backToYoutube() }
+        })
         urlBox = EditText(this).apply {
             setSingleLine()
             textSize = 15f
@@ -261,7 +268,7 @@ class BrowserActivity : Activity() {
         web.webChromeClient = chrome
 
         web.setDownloadListener { url, _, cd, mime, _ ->
-            toast("Không tải file trong Husky Web: " + URLUtil.guessFileName(url, cd, mime))
+            toast("Không tải file trong WebAK: " + URLUtil.guessFileName(url, cd, mime))
         }
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
@@ -278,6 +285,12 @@ class BrowserActivity : Activity() {
         gravity = Gravity.CENTER
         setPadding(dp(10), dp(4), dp(10), dp(4))
         setOnClickListener { onClick() }
+    }
+
+    private fun backToYoutube() {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
     }
 
     private fun desktopUa() = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -378,7 +391,7 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
 .hint{color:#888;text-align:center;font-size:14px;line-height:1.5}
 .f{position:fixed;bottom:14px;left:0;right:0;text-align:center;color:#555;font-size:11px}
 </style></head><body>
-<h1>Husky <b>Web</b></h1><div class='sub'>Trình duyệt xem phim — chặn quảng cáo &amp; popup</div>
+<h1>Web<b>AK</b></h1><div class='sub'>Trình duyệt xem phim — chặn quảng cáo &amp; popup</div>
 <form onsubmit="location.href='https://www.google.com/search?q='+encodeURIComponent(this.q.value);return false">
 <input name='q' placeholder='Tìm phim trên Google…'></form>
 <div class='g'>$tiles</div>$empty
@@ -392,7 +405,7 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
         val desk = prefs.getBoolean("web_desktop", false)
         val ad = prefs.getBoolean("web_adblock", true)
         val items = arrayOf(
-            "▶  Về YouTube (HuskyTube)",
+            "⌂  Trang chủ WebAK",
             "🪟  Cửa sổ nổi ngay",
             "🔄  Tải lại trang",
             "⭐  Quản lý dấu trang",
@@ -401,10 +414,10 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
             "🧹  Xoá lịch sử & cookie"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Husky Web")
+            .setTitle("WebAK")
             .setItems(items) { _, w ->
                 when (w) {
-                    0 -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    0 -> showHome()
                     1 -> if (!enterPip()) toast("Mở phim trước đã nhé")
                     2 -> web.reload()
                     3 -> manageBookmarks()
@@ -555,7 +568,7 @@ form{display:flex;margin-bottom:24px}input{flex:1;border:0;border-radius:24px;pa
                 updateKeepScreen(); updatePip()
                 if (isPlaying) Player.target = WeakReference(web)
                 if (Player.target?.get() === web) {
-                    val t = title.ifBlank { web.title ?: "Husky Web" }
+                    val t = title.ifBlank { web.title ?: "WebAK" }
                     val svc = PlaybackService.instance
                     if (svc != null) svc.update(isPlaying, t) else if (isPlaying) Player.startService(this@BrowserActivity, t)
                 }

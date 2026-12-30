@@ -48,7 +48,7 @@
 
         <activity
             android:name=".BrowserActivity"
-            android:label="Husky Web"
+            android:label="WebAK"
             android:exported="true"
             android:launchMode="singleTask"
             android:taskAffinity="com.vtastudio.huskytube.web"

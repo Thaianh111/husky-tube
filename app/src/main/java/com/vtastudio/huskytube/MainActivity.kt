@@ -4,9 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.PendingIntent
-import android.app.PictureInPictureParams
-import android.app.RemoteAction
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -15,22 +12,21 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.Icon
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.Settings
-import android.util.Rational
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -40,6 +36,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.webkit.WebViewCompat
@@ -50,25 +47,30 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.3 — VTA Studio (Võ Thái Anh)
- * YouTube không quảng cáo, nghe khi tắt màn hình, cửa sổ nổi, vuốt chỉnh sáng/âm lượng/tua.
+ * HuskyTube v1.4 — VTA Studio (Võ Thái Anh)
+ * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
+ * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt WebAK.
  */
 class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
-    private lateinit var web: WebView
+    private lateinit var web: WebView              // trang đang lướt
+    private var mini: WebView? = null              // video đang thu nhỏ (trình phát mini)
+    private lateinit var miniBox: FrameLayout
+    private lateinit var miniBtns: View
+    private lateinit var chip: TextView            // nút WebAK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
-    private lateinit var chrome: WebChromeClient
     private lateinit var prefs: SharedPreferences
     private lateinit var injectJs: String
+    private var docStart = false
     private val main = Handler(Looper.getMainLooper())
 
     private var fullView: View? = null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var inPip = false
-    private var fakeFull = false          // toàn màn hình khi xoay ngang
+    private var fakeFull = false
     private var playing = false
-    private var videoRect = Rect()        // vị trí khung video (pixel màn hình)
+    private var videoRect = Rect()                 // khung video của trang đang lướt
     private var videoW = 16
     private var videoH = 9
     private var sleepAt = 0L
@@ -76,9 +78,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.3"
-        private var current: WeakReference<MainActivity>? = null
-
+        const val VERSION = "1.4"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -88,23 +88,60 @@ class MainActivity : Activity() {
         private val BLOCK_PATHS = listOf("/pagead/", "/api/stats/ads", "/ptracking", "/get_midroll_", "/youtubei/v1/log_event")
     }
 
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
+
+    /** WebView đang phát nhạc (mini nếu có, không thì trang chính). */
+    private fun pw(): WebView = mini ?: web
+
+    private fun chromeOf(w: WebView) = w.tag as WebChromeClient
+
     // ===================================================================== khởi tạo
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        current = WeakReference(this)
         prefs = getSharedPreferences("husky", MODE_PRIVATE)
         injectJs = assets.open("vta_inject.js").bufferedReader().use { it.readText() }
+        docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        CookieManager.getInstance().setAcceptCookie(true)
 
-        root = FrameLayout(this)
-        root.setBackgroundColor(Color.BLACK)
-        web = BgWebView(this)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        web = makeWeb()
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
-        gestures = GestureHelper(this, root, { gestureZone() }) { web.evaluateJavascript("__vtaSeek($it)", null) }
+
+        miniBox = buildMiniBox()
+        root.addView(miniBox)
+
+        chip = TextView(this).apply {
+            text = "WebAK"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0xFFE62117.toInt()) }
+            visibility = View.GONE
+            setOnClickListener { openWeb() }
+            setOnLongClickListener { openMenu(); true }
+        }
+        root.addView(chip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+
+        gestures = GestureHelper(this, root, { gestureZone() },
+            { pw().evaluateJavascript("__vtaSeek($it)", null) },
+            { fullView == null && !fakeFull && mini == null },
+            { minimize() })
         setContentView(root)
 
-        with(web.settings) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState)
+        else web.loadUrl(urlFrom(intent) ?: HOME)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun makeWeb(): WebView {
+        val w = BgWebView(this)
+        with(w.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
@@ -114,24 +151,18 @@ class MainActivity : Activity() {
             setSupportZoom(false)
             builtInZoomControls = false
         }
-        web.isLongClickable = false
-        web.setOnLongClickListener { true }   // tắt menu chạm lâu của trình duyệt → giống app gốc
-        web.isHapticFeedbackEnabled = false
-        web.overScrollMode = View.OVER_SCROLL_NEVER
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
-        web.addJavascriptInterface(Bridge(), "VTA")
+        w.isLongClickable = false
+        w.setOnLongClickListener { true }
+        w.isHapticFeedbackEnabled = false
+        w.overScrollMode = View.OVER_SCROLL_NEVER
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        w.addJavascriptInterface(Bridge(w), "VTA")
+        if (docStart) WebViewCompat.addDocumentStartJavaScript(w, injectJs, setOf("https://*.youtube.com", "https://youtube.com"))
 
-        val docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        if (docStart) {
-            WebViewCompat.addDocumentStartJavaScript(web, injectJs, setOf("https://*.youtube.com", "https://youtube.com"))
-        }
-
-        web.webViewClient = object : WebViewClient() {
+        w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                val u = req.url
-                val host = u.host ?: return null
-                val path = u.path ?: ""
+                val host = req.url.host ?: return null
+                val path = req.url.path ?: ""
                 val blocked = BLOCK_HOSTS.any { host == it || host.endsWith(".$it") } ||
                     (host.contains("youtube.com") && BLOCK_PATHS.any { path.contains(it) })
                 return if (blocked) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
@@ -139,11 +170,12 @@ class MainActivity : Activity() {
 
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                 val scheme = req.url.scheme ?: return true
-                if (scheme != "http" && scheme != "https") return true   // chặn intent:// mở app YouTube gốc
+                if (scheme != "http" && scheme != "https") return true
                 val host = req.url.host ?: return false
                 if (host.contains("youtube.com") || host.contains("google.com") || host.contains("youtu.be") ||
                     host.contains("gstatic.com") || host.contains("googleusercontent.com")) return false
-                try { startActivity(Intent(Intent.ACTION_VIEW, req.url)) } catch (_: Exception) {}
+                // link ngoài → mở trong WebAK
+                startActivity(Intent(this@MainActivity, BrowserActivity::class.java).setData(req.url))
                 return true
             }
 
@@ -156,12 +188,14 @@ class MainActivity : Activity() {
             }
         }
 
-        chrome = object : WebChromeClient() {
+        val cc = object : WebChromeClient() {
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                if (fullView != null) { callback.onCustomViewHidden(); return }
+                if (w !== web || fullView != null) { callback.onCustomViewHidden(); return }
                 fullView = view; fullCallback = callback
                 root.addView(view, FrameLayout.LayoutParams(-1, -1)); gestures.bringToFront()
                 web.visibility = View.INVISIBLE
+                miniBox.visibility = View.GONE
+                chip.visibility = View.GONE
                 requestedOrientation = if (videoH > videoW) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 hideBars(true)
@@ -176,21 +210,9 @@ class MainActivity : Activity() {
                 hideBars(false)
             }
         }
-        web.webChromeClient = chrome
-
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        else web.loadUrl(urlFrom(intent) ?: HOME)
-    }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        urlFrom(intent)?.let { web.loadUrl(it) }
+        w.webChromeClient = cc
+        w.tag = cc
+        return w
     }
 
     private fun urlFrom(i: Intent?): String? {
@@ -205,6 +227,11 @@ class MainActivity : Activity() {
         return if (u.host == "youtu.be") "https://m.youtube.com/watch?v=" + u.path?.trim('/') else m
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        urlFrom(intent)?.let { closeMini(); web.loadUrl(it) }
+    }
+
     private fun hideBars(hide: Boolean) {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (hide)
@@ -213,21 +240,135 @@ class MainActivity : Activity() {
         else 0
     }
 
+    fun openWeb() {
+        startActivity(Intent(this, BrowserActivity::class.java))
+        @Suppress("DEPRECATION")
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+    }
+
+    // ===================================================================== trình phát thu nhỏ trong app
+
+    private fun buildMiniBox(): FrameLayout {
+        val box = FrameLayout(this).apply {
+            visibility = View.GONE
+            elevation = dp(12).toFloat()
+            setBackgroundColor(Color.BLACK)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(12).toFloat()) }
+            }
+            clipToOutline = true
+        }
+        // lớp phủ trong suốt: chạm = mở lớn, kéo = di chuyển
+        val cover = View(this)
+        box.addView(cover, FrameLayout.LayoutParams(-1, -1))
+        var bx = 0f; var by = 0f; var sx = 0f; var sy = 0f; var moved = false
+        cover.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; bx = box.x; by = box.y; moved = false }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(e.rawX - sx) > dp(8) || abs(e.rawY - sy) > dp(8)) moved = true
+                    if (moved) {
+                        box.x = (bx + e.rawX - sx).coerceIn(0f, (root.width - box.width).coerceAtLeast(0).toFloat())
+                        box.y = (by + e.rawY - sy).coerceIn(dp(24).toFloat(), (root.height - box.height).coerceAtLeast(dp(24)).toFloat())
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (!moved) expand()
+            }
+            true
+        }
+        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun b(t: String, f: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 17f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
+            setOnClickListener { f() }
+        }
+        btns.addView(b("⏯") { mini?.evaluateJavascript("__vtaToggle()", null) },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(dp(6), dp(6), dp(4), dp(6)) })
+        btns.addView(b("⧉") { if (!enterPip()) toast("Máy không hỗ trợ cửa sổ nổi") },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
+        btns.addView(b("✕") { closeMini() },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { setMargins(dp(4), dp(6), dp(6), dp(6)) })
+        box.addView(btns, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        miniBtns = btns
+        return box
+    }
+
+    private fun placeMini() {
+        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val w = (root.width * if (land) 0.35 else 0.55).roundToInt()
+        val ratio = if (videoW > 0) videoH.toFloat() / videoW else 9f / 16
+        val h = (w * ratio.coerceIn(0.4f, 1.78f)).roundToInt()
+        miniBox.layoutParams = FrameLayout.LayoutParams(w, h).apply { gravity = Gravity.TOP or Gravity.START }
+        miniBox.x = (root.width - w - dp(10)).toFloat()
+        miniBox.y = (root.height - h - dp(72)).toFloat()
+    }
+
+    /** Thu nhỏ video đang xem xuống góc, quay lại trang trước để lướt tiếp. */
+    fun minimize() {
+        if (inPip || mini != null || !hasVideo()) return
+        if (fakeFull) setFakeFull(false)
+        val watch = web
+        val list = watch.copyBackForwardList()
+        val back = if (list.currentIndex > 0) list.getItemAtIndex(list.currentIndex - 1).url else HOME
+
+        root.removeView(watch)
+        miniBox.addView(watch, 0, FrameLayout.LayoutParams(-1, -1))
+        watch.evaluateJavascript("__vtaBig(true,true)", null)
+        mini = watch
+        Player.target = WeakReference(watch)
+
+        web = makeWeb()
+        root.addView(web, 0, FrameLayout.LayoutParams(-1, -1))
+        web.loadUrl(if (back.contains("/watch") || back.contains("/shorts/")) HOME else back)
+        videoRect = Rect()
+
+        miniBox.visibility = View.VISIBLE
+        root.post { placeMini() }
+        miniBox.bringToFront(); chip.bringToFront(); gestures.bringToFront()
+        updatePip()
+    }
+
+    /** Mở lớn video mini trở lại. */
+    fun expand() {
+        val m = mini ?: return
+        val old = web
+        root.removeView(old)
+        old.destroy()
+        miniBox.removeView(m)
+        miniBox.visibility = View.GONE
+        root.addView(m, 0, FrameLayout.LayoutParams(-1, -1))
+        m.evaluateJavascript("__vtaBig(false,false)", null)
+        web = m
+        mini = null
+    }
+
+    fun closeMini() {
+        val m = mini ?: return
+        m.evaluateJavascript("__vtaPause()", null)
+        miniBox.removeView(m)
+        miniBox.visibility = View.GONE
+        mini = null
+        main.postDelayed({ m.destroy() }, 300)
+        Player.target = WeakReference(web)
+        playing = false
+        PlaybackService.instance?.update(false, "")
+        updatePip(); updateKeepScreen()
+    }
+
     // ===================================================================== vòng đời
 
     override fun onResume() {
         super.onResume()
         web.onResume(); web.resumeTimers()
         Player.startService(this)
-        if (playing || Player.target == null) Player.target = WeakReference(web)
+        if (Player.target?.get() == null) Player.target = WeakReference(pw())
         updateKeepScreen()
     }
 
-    // KHÔNG gọi web.onPause()/pauseTimers() → tắt màn hình vẫn phát.
     override fun onPause() {
         super.onPause()
         if (!inPip) {
-            web.evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
+            pw().evaluateJavascript("window.__vtaRemember&&__vtaRemember()", null)
             keepPlaying()
         }
         updateKeepScreen()
@@ -236,16 +377,13 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-        if (inPip && screenOn) {
-            // Người dùng tắt cửa sổ nổi (bấm X) → dừng như app gốc
-            web.evaluateJavascript("__vtaPause()", null)
-        } else keepPlaying()
+        if (inPip && screenOn) pw().evaluateJavascript("__vtaPause()", null)   // bấm X tắt cửa sổ nổi
+        else keepPlaying()
     }
 
     private fun keepPlaying() {
-        for (ms in longArrayOf(400, 1200, 2500, 5000)) {
-            main.postDelayed({ web.evaluateJavascript("window.__vtaResume&&__vtaResume()", null) }, ms)
-        }
+        for (ms in longArrayOf(400, 1200, 2500, 5000))
+            main.postDelayed({ pw().evaluateJavascript("window.__vtaResume&&__vtaResume()", null) }, ms)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -256,6 +394,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         if (isFinishing) stopService(Intent(this, PlaybackService::class.java))
+        mini?.destroy()
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()
@@ -263,16 +402,18 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        val url = web.url ?: ""
         when {
-            fullView != null -> chrome.onHideCustomView()
+            fullView != null -> chromeOf(web).onHideCustomView()
             fakeFull -> setFakeFull(false)
+            // đang xem video mà bấm Back → thu nhỏ như app gốc
+            mini == null && playing && hasVideo() && url.contains("/watch") -> minimize()
             web.canGoBack() -> web.goBack()
             else -> moveTaskToBack(true)
         }
     }
 
     private fun updateKeepScreen() {
-        // Đang xem video thì không cho màn hình tự tắt (giống app gốc)
         if (playing && !inPip) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -281,7 +422,8 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (inPip || fullView != null) return
+        if (mini != null && !inPip) root.post { placeMini() }
+        if (inPip || fullView != null || mini != null) return
         val land = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (land && hasVideo() && prefs.getBoolean("rotate", true)) setFakeFull(true)
         else if (!land && fakeFull) setFakeFull(false)
@@ -293,55 +435,76 @@ class MainActivity : Activity() {
         fakeFull = on
         web.evaluateJavascript("window.__vtaBig&&__vtaBig($on,false)", null)
         hideBars(on)
+        chip.visibility = View.GONE
         if (!on && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (!on) main.postDelayed({ requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }, 1500)
     }
 
-    // ===================================================================== cửa sổ nổi (PiP)
+    // ===================================================================== cửa sổ nổi (PiP) — thu nhỏ ra ngoài app
 
-    private fun pipParams(): PictureInPictureParams? =
-        Player.pipParams(this, videoW, videoH, playing, playing && hasVideo() && prefs.getBoolean("pip", true))
+    private fun canPip() = playing && (hasVideo() || mini != null) && prefs.getBoolean("pip", true)
 
     private fun updatePip() {
-        if (Build.VERSION.SDK_INT >= 26) try { setPictureInPictureParams(pipParams()!!) } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= 26) try {
+            setPictureInPictureParams(Player.pipParams(this, videoW, videoH, playing, canPip())!!)
+        } catch (_: Exception) {}
     }
 
     fun enterPip(): Boolean {
-        if (Build.VERSION.SDK_INT < 26 || !hasVideo()) return false
+        if (Build.VERSION.SDK_INT < 26 || (!hasVideo() && mini == null)) return false
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false
-        return try { enterPictureInPictureMode(pipParams()!!) } catch (_: Exception) { false }
+        return try { enterPictureInPictureMode(Player.pipParams(this, videoW, videoH, playing, false)!!) } catch (_: Exception) { false }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Android 8–11: tự vào cửa sổ nổi khi bấm Home lúc đang xem video
-        if (Build.VERSION.SDK_INT in 26..30 && playing && prefs.getBoolean("pip", true)) enterPip()
+        if (Build.VERSION.SDK_INT in 26..30 && canPip()) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         gestures.hud.visibility = View.GONE
-        if (fullView == null) web.evaluateJavascript("window.__vtaBig&&__vtaBig($inPip,true)", null)
-        if (!inPip && fakeFull) web.evaluateJavascript("__vtaBig(true,false)", null)
+        chip.visibility = View.GONE
+        if (mini != null) {
+            // cửa sổ nổi chỉ hiện video mini
+            if (inPip) {
+                web.visibility = View.INVISIBLE
+                miniBox.layoutParams = FrameLayout.LayoutParams(-1, -1); miniBox.x = 0f; miniBox.y = 0f
+                miniBtns.visibility = View.GONE
+            } else {
+                web.visibility = View.VISIBLE
+                miniBtns.visibility = View.VISIBLE
+                root.post { placeMini() }
+            }
+        } else if (fullView == null) {
+            web.evaluateJavascript("window.__vtaBig&&__vtaBig($inPip,true)", null)
+            if (!inPip && fakeFull) web.evaluateJavascript("__vtaBig(true,false)", null)
+        }
         updateKeepScreen()
     }
 
-    // ===================================================================== vuốt: sáng / âm lượng / tua
+    // ===================================================================== vuốt
 
     private fun gestureZone(): Rect? {
-        if (!prefs.getBoolean("gesture", true) || inPip) return null
-        if (fullView != null || fakeFull) return Rect(0, 0, root.width, root.height)
+        if (inPip) return null
+        if (fullView != null || fakeFull) return if (prefs.getBoolean("gesture", true)) Rect(0, 0, root.width, root.height) else null
         if (!hasVideo()) return null
         val loc = IntArray(2); web.getLocationInWindow(loc)
         return Rect(videoRect).apply { offset(loc[0], loc[1]) }
     }
 
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean =
-        gestures.handle(ev) { super.dispatchTouchEvent(it) }
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // chạm trong trình phát mini → để mini tự xử lý
+        if (mini != null && miniBox.visibility == View.VISIBLE && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            val r = Rect(miniBox.x.toInt(), miniBox.y.toInt(), (miniBox.x + miniBox.width).toInt(), (miniBox.y + miniBox.height).toInt())
+            if (r.contains(ev.x.toInt(), ev.y.toInt())) return super.dispatchTouchEvent(ev)
+        }
+        return gestures.handle(ev) { super.dispatchTouchEvent(it) }
+    }
 
-    // ===================================================================== menu HuskyTube
+    // ===================================================================== menu
 
     private fun sw(key: String, def: Boolean = true) = if (prefs.getBoolean(key, def)) "Bật" else "Tắt"
 
@@ -349,12 +512,12 @@ class MainActivity : Activity() {
         val left = if (sleepAt > System.currentTimeMillis())
             "còn ${((sleepAt - System.currentTimeMillis()) / 60000) + 1} phút" else "Tắt"
         val items = arrayOf(
-            "🌐  Trình duyệt xem phim",
+            "🌐  Mở WebAK (trình duyệt xem phim)",
             "🪟  Cửa sổ nổi ngay",
             "⏰  Hẹn giờ tắt nhạc: $left",
             "⏭  Bỏ qua đoạn tài trợ trong video: ${sw("sponsor")}",
             "🏠  Tự cửa sổ nổi khi về màn hình chính: ${sw("pip")}",
-            "👆  Vuốt chỉnh sáng / âm lượng / tua: ${sw("gesture")}",
+            "👆  Vuốt sáng / âm lượng / tua khi toàn màn hình: ${sw("gesture")}",
             "📱  Xoay ngang là toàn màn hình: ${sw("rotate")}",
             "🔄  Tải lại trang",
             "🐺  Về HuskyTube"
@@ -363,7 +526,7 @@ class MainActivity : Activity() {
             .setTitle("HuskyTube")
             .setItems(items) { _, w ->
                 when (w) {
-                    0 -> startActivity(Intent(this, BrowserActivity::class.java))
+                    0 -> openWeb()
                     1 -> if (!enterPip()) toast("Mở một video trước đã nhé")
                     2 -> sleepMenu()
                     3 -> flip("sponsor")
@@ -373,7 +536,7 @@ class MainActivity : Activity() {
                     7 -> web.reload()
                     8 -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("HuskyTube bản $VERSION")
-                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, cửa sổ nổi, kèm trình duyệt xem phim.\n\n© VTA Studio — Võ Thái Anh")
+                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, kèm trình duyệt xem phim WebAK.\n\n© VTA Studio — Võ Thái Anh")
                         .setPositiveButton("OK", null).show()
                 }
             }.show()
@@ -382,7 +545,7 @@ class MainActivity : Activity() {
     private fun flip(key: String) {
         val v = !prefs.getBoolean(key, true)
         prefs.edit().putBoolean(key, v).apply()
-        toast((if (v) "Đã bật" else "Đã tắt"))
+        toast(if (v) "Đã bật" else "Đã tắt")
     }
 
     private fun sleepMenu() {
@@ -403,7 +566,7 @@ class MainActivity : Activity() {
 
     private fun sleepNow() {
         sleepAt = 0
-        web.evaluateJavascript("__vtaPause()", null)
+        Player.run("window.__vtaPause&&__vtaPause()")
         toast("Hết giờ hẹn — đã dừng nhạc")
     }
 
@@ -422,37 +585,48 @@ class MainActivity : Activity() {
 
     // ===================================================================== cầu nối JS → app
 
-    inner class Bridge {
+    inner class Bridge(private val owner: WebView) {
         @JavascriptInterface
         fun onState(isPlaying: Boolean, title: String) {
             main.post {
+                // đang có video mini mà mở video khác ở trang chính → tắt mini
+                if (isPlaying && owner === web && mini != null) closeMini()
+                if (owner !== pw()) return@post
                 playing = isPlaying
-                updateKeepScreen()
-                updatePip()
-                if (isPlaying) Player.target = WeakReference(web)
-                if (Player.target?.get() === web) {
-                    val svc = PlaybackService.instance
-                    if (svc != null) svc.update(isPlaying, title) else if (isPlaying) Player.startService(this@MainActivity, title)
-                }
+                if (isPlaying) Player.target = WeakReference(owner)
+                updateKeepScreen(); updatePip()
+                val svc = PlaybackService.instance
+                if (svc != null) svc.update(isPlaying, title) else if (isPlaying) Player.startService(this@MainActivity, title)
             }
         }
 
         @JavascriptInterface
         fun onRect(l: Float, t: Float, w: Float, h: Float, vw: Int, vh: Int) {
             main.post {
+                if (vw > 0 && vh > 0 && owner === pw()) { videoW = vw; videoH = vh }
+                if (owner !== web) return@post
                 val d = resources.displayMetrics.density
                 videoRect = Rect((l * d).roundToInt(), (t * d).roundToInt(), ((l + w) * d).roundToInt(), ((t + h) * d).roundToInt())
-                if (vw > 0 && vh > 0) { videoW = vw; videoH = vh }
                 updatePip()
             }
         }
 
         @JavascriptInterface
-        fun cfg(): String =
-            "{\"sponsor\":${prefs.getBoolean("sponsor", true)}}"
+        fun headerOk(ok: Boolean) {
+            main.post {
+                if (owner !== web) return@post
+                chip.visibility = if (!ok && fullView == null && !fakeFull && !inPip) View.VISIBLE else View.GONE
+            }
+        }
+
+        @JavascriptInterface
+        fun cfg(): String = "{\"sponsor\":${prefs.getBoolean("sponsor", true)}}"
 
         @JavascriptInterface
         fun openMenu() { main.post { this@MainActivity.openMenu() } }
+
+        @JavascriptInterface
+        fun openWeb() { main.post { this@MainActivity.openWeb() } }
 
         @JavascriptInterface
         fun toast(t: String) { main.post { this@MainActivity.toast(t) } }
