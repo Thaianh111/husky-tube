@@ -1,4 +1,4 @@
-# HuskyTube — bản 1.8
+# HuskyTube — bản 1.9
 App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên.
 © VTA Studio — Võ Thái Anh
 
@@ -45,3 +45,10 @@ Trình duyệt xem phim nằm trong HuskyTube: nút bánh răng → "Trình duy�
 - Tốc độ phát mặc định, tới 3x (app gốc chỉ tới 2x).
 - Hiện số lượt không thích (Return YouTube Dislike, số ước tính).
 - Ẩn Shorts (bật trong bánh răng).
+
+## Bản 1.9
+Xem đầy đủ trong app: Bánh răng → "Có gì mới".
+- Nút ⋯ trên video: lặp video, lặp đoạn A–B, âm lượng tới 300%, tốc độ, hàng chờ, danh sách phát, theo dõi/chặn kênh, chia sẻ link sạch, khoá cảm ứng.
+- Thư viện không cần đăng nhập: kênh theo dõi, hàng chờ, danh sách phát, lịch sử, chặn.
+- Xem tiếp chỗ đang dở, hàng chờ tự phát kể cả tắt màn hình.
+- Bỏ qua intro/outro, dọn giao diện, phụ đề Việt, hạ 144p khi tắt màn hình dùng 4G, hẹn giờ hết video.

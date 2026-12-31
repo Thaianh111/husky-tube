@@ -35,6 +35,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -49,7 +50,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.8 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v1.9 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
  * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK, chiếu lên tivi, tự giảm chất lượng khi mạng yếu.
  */
@@ -68,6 +69,13 @@ class MainActivity : Activity() {
     private val events = ArrayDeque<String>()
     private lateinit var minBtn: TextView          // nút ⌄ thu nhỏ trên góc video
     private lateinit var castBtn: TextView         // nút chiếu lên tivi cạnh nút ⌄
+    private lateinit var moreBtn: TextView         // nút ⋯ tuỳ chọn video (lặp, âm lượng, hàng chờ...)
+    private lateinit var lockBtn: TextView         // nút 🔒 khi khoá cảm ứng
+    private var locked = false
+    private val unlockRun = Runnable { setLock(false) }
+    @Volatile private var bgNow = false            // app đang ở nền / cửa sổ nổi / tắt màn hình
+    @Volatile private var cell = false             // đang dùng 4G
+    private var sleepEnd = false                   // hẹn tắt khi hết video
     private lateinit var chip: TextView            // nút AK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
     private lateinit var prefs: SharedPreferences
@@ -94,7 +102,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.8"
+        const val VERSION = "1.9"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -106,6 +114,44 @@ class MainActivity : Activity() {
         // ảnh xem trước lớn → đổi sang ảnh 320x180 (~10KB thay vì 40–100KB) khi mạng yếu
         private val BIG_THUMB = Regex("^/vi(?:_webp)?/([\\w-]{11})/(?:hq720|hqdefault|sddefault|maxresdefault|hq720_\\d+)\\.(?:jpg|webp)")
         private val VID = Regex("^[\\w-]{11}$")
+
+        /** Ghi lại từng bản cập nhật — hiện trong Bánh răng → "Có gì mới". */
+        val CHANGELOG = """
+Bản 1.9
+• Nút ⋯ trên video: lặp lại video, lặp một đoạn A–B, tăng âm lượng tới 300%, đổi tốc độ, thêm vào hàng chờ / danh sách phát, theo dõi hoặc chặn kênh, chia sẻ link sạch, khoá cảm ứng.
+• Thư viện riêng (Bánh răng → Thư viện), không cần đăng nhập: video mới của kênh theo dõi, hàng chờ, danh sách phát, lịch sử xem, danh sách chặn.
+• Hàng chờ: hết video app tự phát video kế tiếp, kể cả lúc tắt màn hình.
+• Xem tiếp chỗ đang dở khi mở lại video.
+• Chặn kênh và từ khoá: video bị chặn không hiện ở trang chủ, gợi ý.
+• Tự bỏ qua thêm intro, outro, đoạn nói chuyện trong video nhạc (chọn trong Bánh răng).
+• Dọn giao diện: ẩn bình luận, thẻ cuối video, video gợi ý, Shorts, logo Doodle.
+• Phụ đề tiếng Việt tự bật, có thể dịch tự động.
+• Tắt màn hình khi dùng 4G thì hạ 144p cho đỡ tốn data, mở màn hình lại trả chất lượng cũ.
+• Hẹn giờ "khi hết video này".
+• Link chia sẻ bỏ mã theo dõi ?si=.
+• Mục "Có gì mới" này.
+
+Bản 1.8
+• Chiếu lên tivi cùng Wi-Fi (nút 📺 trên video).
+• Chọn chất lượng mặc định, tự hạ chất lượng khi mạng yếu hoặc video bị khựng.
+• Ảnh xem trước nhẹ hơn khi mạng yếu, chặn bớt request thống kê.
+• Tốc độ phát mặc định tới 3x.
+• Hiện số lượt không thích (số ước tính).
+• Ẩn Shorts.
+
+Bản 1.7
+• Ô nhỏ và cửa sổ nổi không làm video dừng nữa; tắt màn hình lúc có cửa sổ nổi vẫn nghe.
+• Sao chép nhật ký lỗi để gửi khi báo lỗi.
+
+Bản 1.6
+• Sửa lỗi mất nút thu nhỏ, cửa sổ nổi, bánh răng.
+• Thêm nút ⌄ ở góc video để thu nhỏ.
+
+Bản 1.5
+• Icon mặt husky nền đỏ, trình duyệt đổi tên AK.
+• Trang chủ AK chỉ hiện web phim.
+• Giao diện Sáng / Tối / Theo máy.
+""".trimIndent()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
@@ -121,6 +167,7 @@ class MainActivity : Activity() {
         ThemeUtil.apply(this)
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("husky", MODE_PRIVATE)
+        Store.init(this)
         injectJs = assets.open("vta_inject.js").bufferedReader().use { it.readText() }
         docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         CookieManager.getInstance().setAcceptCookie(true)
@@ -170,6 +217,29 @@ class MainActivity : Activity() {
         }
         root.addView(castBtn, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.START))
 
+        moreBtn = TextView(this).apply {
+            text = "⋯"
+            contentDescription = "Tuỳ chọn video"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x88000000.toInt()) }
+            visibility = View.GONE
+            setOnClickListener { videoMenu() }
+        }
+        root.addView(moreBtn, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.START))
+
+        lockBtn = TextView(this).apply {
+            text = "🔒  Giữ 2 giây để mở khoá"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable().apply { cornerRadius = dp(18).toFloat(); setColor(0x99000000.toInt()) }
+            visibility = View.GONE
+        }
+        root.addView(lockBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = dp(40); marginEnd = dp(12) })
+
         gestures = GestureHelper(this, root, { gestureZone() },
             { pw().evaluateJavascript("__vtaSeek($it)", null) },
             { fullView == null && !fakeFull && mini == null },
@@ -184,6 +254,7 @@ class MainActivity : Activity() {
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
         watchNet()
+        main.postDelayed({ if (prefs.getString("seenVer", "") != VERSION) { prefs.edit().putString("seenVer", VERSION).apply(); whatsNew() } }, 2500)
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         else web.loadUrl(urlFrom(intent) ?: HOME)
@@ -252,6 +323,7 @@ class MainActivity : Activity() {
                 chip.visibility = View.GONE
                 minBtn.visibility = View.GONE
                 castBtn.visibility = View.GONE
+                moreBtn.visibility = View.GONE
                 requestedOrientation = if (videoH > videoW) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 hideBars(true)
@@ -406,7 +478,7 @@ class MainActivity : Activity() {
     }
 
     private fun raise() {
-        miniBox.bringToFront(); chip.bringToFront(); minBtn.bringToFront(); castBtn.bringToFront(); gestures.bringToFront()
+        miniBox.bringToFront(); chip.bringToFront(); minBtn.bringToFront(); castBtn.bringToFront(); moreBtn.bringToFront(); gestures.bringToFront(); lockBtn.bringToFront()
     }
 
     private fun setBg(w: WebView, on: Boolean) =
@@ -477,6 +549,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         ev("resume")
+        bgNow = false
         if (!inPip) { unfreeze(web); if (mini == null) setBg(web, false) }
         web.onResume(); web.resumeTimers()
         Player.startService(this)
@@ -487,19 +560,25 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         ev("pause playing=$playing pip=$inPip")
+        bgNow = true
         // Chạy trước khi cửa sổ nhỏ lại, nên trang giữ được kích thước cũ. onResume sẽ trả về bình thường.
         if (!inPip && fullView == null) { freeze(web); mini?.let { freeze(it) } }
         setBg(pw(), true)
         updateKeepScreen()
     }
 
-    override fun onStart() { super.onStart(); stopped = false }
+    override fun onStart() {
+        super.onStart(); stopped = false
+        pw().evaluateJavascript("window.__vtaLow&&__vtaLow(false)", null)
+    }
 
     // Không dừng nhạc ở đây: tắt màn hình lúc đang có cửa sổ nổi cũng chạy vào hàm này.
     override fun onStop() {
         super.onStop()
         stopped = true
         ev("stop pip=$inPip")
+        // không ai nhìn màn hình → hạ 144p nếu có bật tiết kiệm data
+        pw().evaluateJavascript("window.__vtaLow&&__vtaLow(true)", null)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -520,6 +599,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val url = web.url ?: ""
+        if (locked) { toast("Đang khoá. Giữ nút 🔒 2 giây để mở"); return }
         when {
             fullView != null -> chromeOf(web).onHideCustomView()
             fakeFull -> setFakeFull(false)
@@ -566,9 +646,11 @@ class MainActivity : Activity() {
         val show = hasVideo() && mini == null && fullView == null && !fakeFull && !inPip && (web.url ?: "").contains("/watch")
         minBtn.visibility = if (show) View.VISIBLE else View.GONE
         castBtn.visibility = minBtn.visibility
+        moreBtn.visibility = minBtn.visibility
         if (show) {
             minBtn.x = (videoRect.left + dp(8)).toFloat(); minBtn.y = (videoRect.top + dp(8)).toFloat()
             castBtn.x = (videoRect.left + dp(52)).toFloat(); castBtn.y = minBtn.y
+            moreBtn.x = (videoRect.left + dp(96)).toFloat(); moreBtn.y = minBtn.y
         }
     }
 
@@ -635,6 +717,18 @@ class MainActivity : Activity() {
     private var miniTouch = false
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (locked) {
+            val r = Rect()
+            val onBtn = lockBtn.getGlobalVisibleRect(r) && r.contains(ev.x.toInt(), ev.y.toInt())
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lockBtn.visibility = View.VISIBLE
+                    if (onBtn) main.postDelayed(unlockRun, 2000)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> main.removeCallbacks(unlockRun)
+            }
+            return true
+        }
         // chạm bắt đầu trong ô nhỏ → cả cú chạm đó để ô nhỏ tự xử lý (bấm, kéo)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             val r = Rect()
@@ -650,29 +744,36 @@ class MainActivity : Activity() {
     private fun sw(key: String, def: Boolean = true) = if (prefs.getBoolean(key, def)) "Bật" else "Tắt"
 
     fun openMenu() {
-        val left = if (sleepAt > System.currentTimeMillis())
+        val left = if (sleepEnd) "khi hết video" else if (sleepAt > System.currentTimeMillis())
             "còn ${((sleepAt - System.currentTimeMillis()) / 60000) + 1} phút" else "Tắt"
         fun item(t: String, f: () -> Unit) = Pair(t, f)
+        val subsName = when (prefs.getString("subs", "off")) { "vi" -> "Bật khi có"; "vi_tr" -> "Bật + dịch tự động"; else -> "Tắt" }
+        val lowName = when (prefs.getString("low", "cell")) { "always" -> "Luôn luôn"; "off" -> "Tắt"; else -> "Khi dùng 4G" }
         val items = listOf(
+            item("📚  Thư viện: kênh theo dõi, hàng chờ, lịch sử") { openLibrary() },
             item("📺  Chiếu lên tivi (cùng Wi-Fi)") { castToTv() },
             item("🌐  Mở AK (trình duyệt xem phim)") { openWeb() },
             item("🎞  Chất lượng video: ${qualityName()}") { qualityMenu() },
             item("⏩  Tốc độ phát mặc định: ${speedName(prefs.getFloat("speed", 1f))}") { speedMenu() },
+            item("🎧  Tắt màn hình thì hạ 144p cho đỡ tốn data: $lowName") { lowMenu() },
+            item("⏰  Hẹn giờ tắt nhạc: $left") { sleepMenu() },
+            item("⏭  Tự bỏ qua đoạn tài trợ, intro, outro…") { sponsorMenu() },
+            item("🧹  Dọn giao diện (ẩn bình luận, Shorts…)") { cleanMenu() },
+            item("💬  Phụ đề tiếng Việt: $subsName") { subsMenu() },
+            item("↩️  Xem tiếp chỗ đang dở: ${sw("resume")}") { flip("resume") },
+            item("👎  Hiện số lượt không thích: ${sw("dislike")}") { flip("dislike") },
             item("🌗  Giao diện: ${ThemeUtil.label(this)}") { ThemeUtil.pick(this) },
             item("🪟  Cửa sổ nổi ngay") { if (!enterPip()) toast("Mở một video trước đã nhé") },
-            item("⏰  Hẹn giờ tắt nhạc: $left") { sleepMenu() },
-            item("⏭  Bỏ qua đoạn tài trợ trong video: ${sw("sponsor")}") { flip("sponsor") },
-            item("👎  Hiện số lượt không thích: ${sw("dislike")}") { flip("dislike") },
-            item("🚫  Ẩn Shorts: ${sw("noshorts", false)}") { flip("noshorts", false) },
             item("🏠  Tự cửa sổ nổi khi về màn hình chính: ${sw("pip")}") { flip("pip"); updatePip() },
             item("👆  Vuốt sáng / âm lượng / tua khi toàn màn hình: ${sw("gesture")}") { flip("gesture") },
             item("📱  Xoay ngang là toàn màn hình: ${sw("rotate")}") { flip("rotate") },
             item("🔄  Tải lại trang") { web.reload() },
+            item("📝  Có gì mới (bản $VERSION)") { whatsNew() },
             item("🐺  Về HuskyTube") {
                 AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle("HuskyTube bản $VERSION")
                     .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, chiếu lên tivi, " +
-                        "tự giảm chất lượng khi mạng yếu, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
+                        "thư viện riêng không cần đăng nhập, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
                     .setPositiveButton("OK", null).show()
             },
             item("🐞  Sao chép nhật ký lỗi") { copyLog() }
@@ -681,6 +782,192 @@ class MainActivity : Activity() {
             .setTitle("HuskyTube")
             .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
             .show()
+    }
+
+    private fun dlg() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    fun openLibrary(tab: String = "feed") {
+        startActivity(Intent(this, LibraryActivity::class.java).putExtra("tab", tab))
+    }
+
+    private fun shareText(url: String) {
+        if (url.isBlank()) return
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Chia sẻ"))
+    }
+
+    // ----- khoá cảm ứng (con nít bấm không được)
+    private fun setLock(on: Boolean) {
+        locked = on
+        main.removeCallbacks(unlockRun)
+        lockBtn.visibility = if (on) View.VISIBLE else View.GONE
+        if (on) { lockBtn.bringToFront(); toast("Đã khoá cảm ứng. Giữ nút 🔒 2 giây để mở") } else toast("Đã mở khoá")
+    }
+
+    // ----- nút ⋯ trên video
+    private fun mmss(t: Double): String {
+        val s = t.toInt().coerceAtLeast(0)
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+
+    fun videoMenu() {
+        pw().evaluateJavascript("window.__vtaInfo?__vtaInfo():''") { r ->
+            val js = try { org.json.JSONArray("[$r]").optString(0) } catch (_: Exception) { "" }
+            val o = try { org.json.JSONObject(js) } catch (_: Exception) { null }
+            val id = o?.optString("id") ?: ""
+            if (o == null || !VID.matches(id)) { toast("Mở một video trước đã nhé"); return@evaluateJavascript }
+            showVideoMenu(o, id)
+        }
+    }
+
+    private fun showVideoMenu(o: org.json.JSONObject, id: String) {
+        val t = o.optDouble("t", 0.0)
+        val a = o.optDouble("a", -1.0)
+        val b = o.optDouble("b", -1.0)
+        val title = o.optString("title")
+        val author = o.optString("author")
+        val ch = o.optString("ch")
+        val loop = o.optBoolean("loop")
+        val v = Store.video(id, title, author, ch)
+        fun item(t2: String, f: () -> Unit) = Pair(t2, f)
+        val items = mutableListOf(
+            item("🔁  Lặp lại video: ${if (loop) "Bật" else "Tắt"}") {
+                pw().evaluateJavascript("__vtaLoop(${!loop})", null); toast(if (loop) "Tắt lặp" else "Video này sẽ lặp lại")
+            },
+            when {
+                a < 0 -> item("🅰  Lặp đoạn: đặt điểm bắt đầu tại ${mmss(t)}") {
+                    pw().evaluateJavascript("__vtaAB('a')", null); toast("Đã đặt A. Tới chỗ kết thúc thì bấm ⋯ → đặt điểm B")
+                }
+                b < 0 -> item("🅱  Lặp đoạn: đặt điểm kết thúc tại ${mmss(t)}") {
+                    pw().evaluateJavascript("__vtaAB('b')", null); toast("Đang lặp đoạn ${mmss(a)} – ${mmss(t)}")
+                }
+                else -> item("✖  Tắt lặp đoạn ${mmss(a)} – ${mmss(b)}") { pw().evaluateJavascript("__vtaAB('')", null) }
+            },
+            item("🔊  Âm lượng: ${(prefs.getFloat("gain", 1f) * 100).roundToInt()}%") { gainMenu() },
+            item("⏩  Tốc độ video này: ${speedName(o.optDouble("rate", 1.0).toFloat())}") {
+                dlg().setTitle("Tốc độ video này").setItems(speeds.map { speedName(it) }.toTypedArray()) { _, w ->
+                    pw().evaluateJavascript("__vtaRate(${speeds[w]})", null)
+                }.show()
+            },
+            item("➕  Thêm vào hàng chờ (${Store.queueSize()} video)") {
+                toast(if (Store.queueAdd(v)) "Đã thêm. Hết video đang xem sẽ tự phát" else "Video đã có trong hàng chờ")
+            },
+            item("📃  Thêm vào danh sách phát…") { addToList(v) }
+        )
+        if (ch.startsWith("UC")) {
+            if (Store.following(ch)) items.add(item("⭐  Bỏ theo dõi kênh $author") { Store.unfollow(ch); toast("Đã bỏ theo dõi") })
+            else items.add(item("⭐  Theo dõi kênh $author (không cần đăng nhập)") {
+                Store.follow(ch, author); toast("Đã theo dõi. Xem video mới trong Thư viện")
+            })
+        }
+        if (author.isNotBlank()) items.add(item("🚫  Chặn kênh $author") {
+            dlg().setTitle("Chặn kênh $author?")
+                .setMessage("Video của kênh này sẽ không hiện ở trang chủ và gợi ý nữa. Bỏ chặn trong Thư viện → Chặn.")
+                .setPositiveButton("Chặn") { _, _ -> Store.blockAdd("channels", author); pushCfg(false); toast("Đã chặn") }
+                .setNegativeButton("Huỷ", null).show()
+        })
+        items.add(item("📤  Chia sẻ link sạch (không mã theo dõi)") {
+            val sec = t.toInt()
+            shareText("https://youtu.be/$id" + if (sec > 5) "?t=$sec" else "")
+        })
+        items.add(item("🔒  Khoá cảm ứng (cho con nít xem)") { setLock(true) })
+        items.add(item("📺  Chiếu lên tivi") { castToTv() })
+        items.add(item("📚  Mở Thư viện") { openLibrary() })
+        dlg().setTitle(title.take(60).ifEmpty { "Video" })
+            .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
+            .show()
+    }
+
+    private fun gainMenu() {
+        val g = floatArrayOf(1f, 1.5f, 2f, 2.5f, 3f)
+        dlg().setTitle("Âm lượng (vượt 100% để nghe video nói nhỏ)")
+            .setItems(g.map { "${(it * 100).roundToInt()}%" }.toTypedArray()) { _, w ->
+                prefs.edit().putFloat("gain", g[w]).apply()
+                pw().evaluateJavascript("__vtaGain(${g[w]})", null)
+                if (g[w] > 2f) toast("Âm lớn có thể bị rè, chỉnh nhỏ lại nếu nghe không rõ")
+            }.show()
+    }
+
+    private fun addToList(v: org.json.JSONObject) {
+        val names = Store.listNames()
+        val opts = (names.map { "📃  $it" } + "＋  Danh sách mới…").toTypedArray()
+        dlg().setTitle("Thêm vào danh sách phát").setItems(opts) { _, w ->
+            if (w < names.size) { Store.listAdd(names[w], v); toast("Đã thêm vào \"${names[w]}\"") }
+            else {
+                val input = EditText(this).apply { hint = "Tên danh sách, vd: Nhạc chill"; setSingleLine() }
+                dlg().setTitle("Danh sách mới").setView(input)
+                    .setPositiveButton("Tạo") { _, _ ->
+                        val n = input.text.toString().trim().take(40)
+                        if (n.isNotEmpty()) { Store.listAdd(n, v); toast("Đã tạo \"$n\" và thêm video") }
+                    }.setNegativeButton("Huỷ", null).show()
+            }
+        }.show()
+    }
+
+    // ----- bỏ qua đoạn trong video (SponsorBlock)
+    private val sbKeys = arrayOf("sponsor", "selfpromo", "interaction", "intro", "outro", "music_offtopic", "preview", "filler")
+    private val sbNames = arrayOf("Quảng cáo nhà tài trợ", "Kênh tự quảng cáo", "Nhắc đăng ký / bấm like", "Đoạn mở đầu (intro)",
+        "Đoạn kết (outro)", "Đoạn nói chuyện trong video nhạc", "Đoạn xem trước / tóm tắt", "Đoạn lan man ngoài lề")
+
+    private fun sbCats(): List<String> =
+        (prefs.getString("sbcats", null) ?: if (prefs.getBoolean("sponsor", true)) "sponsor,selfpromo,interaction" else "")
+            .split(",").filter { it in sbKeys }
+
+    private fun sponsorMenu() {
+        val on = sbCats()
+        val checked = BooleanArray(sbKeys.size) { sbKeys[it] in on }
+        dlg().setTitle("Tự bỏ qua các đoạn")
+            .setMultiChoiceItems(sbNames, checked) { _, w, c -> checked[w] = c }
+            .setPositiveButton("Lưu") { _, _ ->
+                prefs.edit().putString("sbcats", sbKeys.filterIndexed { i, _ -> checked[i] }.joinToString(",")).apply()
+                pushCfg(false); toast("Áp dụng từ video kế tiếp")
+            }.setNegativeButton("Huỷ", null).show()
+    }
+
+    // ----- dọn giao diện
+    private fun cleanMenu() {
+        val keys = arrayOf("hc", "hend", "hrel", "noshorts", "hdood")
+        val names = arrayOf("Ẩn bình luận", "Ẩn thẻ, màn hình cuối video", "Ẩn video gợi ý dưới video", "Ẩn Shorts", "Ẩn logo Doodle")
+        val checked = BooleanArray(keys.size) { prefs.getBoolean(keys[it], false) }
+        dlg().setTitle("Dọn giao diện")
+            .setMultiChoiceItems(names, checked) { _, w, c -> checked[w] = c }
+            .setPositiveButton("Lưu") { _, _ ->
+                val e = prefs.edit()
+                keys.forEachIndexed { i, k -> e.putBoolean(k, checked[i]) }
+                e.apply(); pushCfg(false)
+            }.setNegativeButton("Huỷ", null).show()
+    }
+
+    private fun subsMenu() {
+        val keys = arrayOf("off", "vi", "vi_tr")
+        dlg().setTitle("Phụ đề tiếng Việt")
+            .setItems(arrayOf("Tắt", "Bật khi video có phụ đề Việt", "Bật, video không có thì dịch tự động sang Việt")) { _, w ->
+                prefs.edit().putString("subs", keys[w]).apply(); pushCfg(false); toast("Áp dụng từ video kế tiếp")
+            }.show()
+    }
+
+    private fun lowMenu() {
+        val keys = arrayOf("cell", "always", "off")
+        dlg().setTitle("Tắt màn hình thì hạ 144p")
+            .setItems(arrayOf("Khi dùng 4G (khuyên dùng)", "Luôn luôn", "Tắt")) { _, w ->
+                prefs.edit().putString("low", keys[w]).apply(); pushCfg(false)
+                toast("Nghe nền tốn ít data hơn, mở màn hình lại là trả chất lượng cũ")
+            }.show()
+    }
+
+    // ----- có gì mới
+    fun whatsNew() {
+        val tv = TextView(this).apply {
+            text = CHANGELOG
+            textSize = 14f
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            setTextColor(if (ThemeUtil.isDark(this@MainActivity)) Color.WHITE else Color.BLACK)
+        }
+        val sv = android.widget.ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this, if (ThemeUtil.isDark(this)) android.R.style.Theme_DeviceDefault_Dialog_Alert
+            else android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+            .setTitle("📝 Có gì mới — HuskyTube")
+            .setView(sv)
+            .setPositiveButton("OK", null).show()
     }
 
     // ===================================================================== chất lượng & tốc độ
@@ -734,9 +1021,13 @@ class MainActivity : Activity() {
     private fun watchNet() {
         try {
             val cm = getSystemService(ConnectivityManager::class.java)
-            net = rate(cm.getNetworkCapabilities(cm.activeNetwork))
+            val c0 = cm.getNetworkCapabilities(cm.activeNetwork)
+            net = rate(c0)
+            cell = c0?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
             val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) { net = rate(c); updateThumbs() }
+                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) {
+                    net = rate(c); cell = c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR); updateThumbs()
+                }
                 override fun onLost(n: Network) { net = "ok"; updateThumbs() }
             }
             cm.registerDefaultNetworkCallback(cb)
@@ -851,13 +1142,16 @@ class MainActivity : Activity() {
     }
 
     private fun sleepMenu() {
-        val mins = intArrayOf(0, 15, 30, 45, 60, 90, 120)
-        val names = mins.map { if (it == 0) "Không hẹn giờ" else "$it phút" }.toTypedArray()
+        val mins = intArrayOf(0, -1, 15, 30, 45, 60, 90, 120)
+        val names = mins.map { if (it == 0) "Không hẹn giờ" else if (it < 0) "Khi hết video này" else "$it phút" }.toTypedArray()
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Hẹn giờ tắt nhạc")
             .setItems(names) { _, w ->
                 main.removeCallbacks(sleepRun)
-                if (mins[w] == 0) { sleepAt = 0; toast("Đã huỷ hẹn giờ") }
+                sleepEnd = mins[w] < 0
+                pw().evaluateJavascript("window.__vtaStopEnd&&__vtaStopEnd($sleepEnd)", null)
+                if (mins[w] < 0) { sleepAt = 0; toast("Hết video này sẽ dừng") }
+                else if (mins[w] == 0) { sleepAt = 0; toast("Đã huỷ hẹn giờ") }
                 else {
                     sleepAt = System.currentTimeMillis() + mins[w] * 60_000L
                     main.postDelayed(sleepRun, mins[w] * 60_000L)
@@ -941,7 +1235,47 @@ class MainActivity : Activity() {
             .put("net", netNow())
             .put("dislike", prefs.getBoolean("dislike", true))
             .put("noshorts", prefs.getBoolean("noshorts", false))
+            .put("sbcats", org.json.JSONArray(sbCats()))
+            .put("hc", prefs.getBoolean("hc", false))
+            .put("hend", prefs.getBoolean("hend", false))
+            .put("hrel", prefs.getBoolean("hrel", false))
+            .put("hdood", prefs.getBoolean("hdood", false))
+            .put("subs", prefs.getString("subs", "off"))
+            .put("resume", prefs.getBoolean("resume", true))
+            .put("low", prefs.getString("low", "cell"))
+            .put("cell", cell)
+            .put("gain", prefs.getFloat("gain", 1f).toDouble())
+            .put("block", org.json.JSONObject(Store.json("block")))
             .toString()
+
+        /** Lưu lịch sử / chỗ đang xem (gọi mỗi 10 giây khi đang phát). */
+        @JavascriptInterface
+        fun progress(id: String, t: Double, dur: Double, title: String, author: String, ch: String) {
+            if (!VID.matches(id)) return
+            Store.progress(Store.video(id, title, author, ch).put("t", t).put("dur", dur).put("at", System.currentTimeMillis()))
+        }
+
+        @JavascriptInterface
+        fun resumeAt(id: String): Double = if (VID.matches(id)) Store.resumeAt(id) else 0.0
+
+        /** Hết video: lấy video kế tiếp trong hàng chờ ("" nếu trống). */
+        @JavascriptInterface
+        fun queueNext(): String {
+            val v = Store.queuePop() ?: return ""
+            val id = v.optString("id")
+            if (!VID.matches(id)) return ""
+            main.post { this@MainActivity.toast("Phát tiếp từ hàng chờ: " + v.optString("title").take(40)) }
+            return id
+        }
+
+        @JavascriptInterface
+        fun isBg(): Boolean = bgNow
+
+        @JavascriptInterface
+        fun sleepDone() { main.post { sleepEnd = false; this@MainActivity.toast("Hết video — đã dừng như anh hẹn") } }
+
+        @JavascriptInterface
+        fun share(url: String, title: String) { main.post { shareText(url) } }
 
         /** Trang báo video bị khựng nhiều lần → coi như mạng yếu (ảnh xem trước nhẹ). */
         @JavascriptInterface

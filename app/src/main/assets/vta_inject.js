@@ -1,4 +1,4 @@
-// HuskyTube v1.8 — VTA Studio (Võ Thái Anh)
+// HuskyTube v1.9 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo, giữ phát khi tắt màn hình,
 // dọn giao diện cho giống app gốc, bỏ qua đoạn tài trợ, báo vị trí video cho cử chỉ vuốt.
 (function () {
@@ -37,7 +37,7 @@
   });
 
   function cfg() {
-    try { return JSON.parse(VTA.cfg()); } catch (e) { return { sponsor: true, quality: 'auto', speed: 1, net: 'ok', dislike: true, noshorts: false }; }
+    try { return JSON.parse(VTA.cfg()); } catch (e) { return { sponsor: true, sbcats: ['sponsor', 'selfpromo', 'interaction'], quality: 'auto', speed: 1, net: 'ok', dislike: true, noshorts: false, block: {} }; }
   }
   var C = cfg();
 
@@ -59,11 +59,21 @@
 
   // ---------- 2) Xoá dữ liệu quảng cáo ----------
   var AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams', 'adBreakParams'];
+  // Ghi lại tên video / kênh / mã kênh lấy từ dữ liệu trang (dùng cho lịch sử, theo dõi kênh, chặn kênh)
+  var DET = {}, lastChan = null;
+  function grab(o) {
+    var d = o.videoDetails;
+    if (d && d.videoId) DET[d.videoId] = { title: d.title || '', author: d.author || '', ch: d.channelId || '' };
+    var m = o.metadata && o.metadata.channelMetadataRenderer;
+    if (m && m.externalId) lastChan = { id: m.externalId, name: m.title || '' };
+  }
   function strip(o) {
     try {
       if (o && typeof o === 'object') {
+        grab(o);
         for (var i = 0; i < AD_KEYS.length; i++) if (AD_KEYS[i] in o) delete o[AD_KEYS[i]];
         if (o.playerResponse) strip(o.playerResponse);
+        if (o.response && typeof o.response === 'object') grab(o.response);
         if (Array.isArray(o)) o.forEach(function (x) { if (x && x.playerResponse) strip(x.playerResponse); });
       }
     } catch (e) {}
@@ -118,6 +128,17 @@
     'html[data-vta-noshorts] ytm-pivot-bar-item-renderer:has(.pivot-shorts)' +
     '{display:none!important}' +
     '.vta-dl{margin-left:6px;font-weight:500}' +
+    // dọn giao diện (bật trong bánh răng → Dọn giao diện)
+    'html[data-vta-hc] ytm-comments-entry-point-header-renderer,html[data-vta-hc] ytm-comment-section-renderer,' +
+    'html[data-vta-hc] ytm-comments-entry-point-teaser-renderer,html[data-vta-hc] ytm-item-section-renderer[section-identifier="comment-item-section"],' +
+    'html[data-vta-hc] ytm-engagement-panel-section-list-renderer[panel-target-id*="comment"],' +
+    'html[data-vta-hend] .ytp-ce-element,html[data-vta-hend] .ytp-endscreen-content,html[data-vta-hend] .ytp-cards-teaser,' +
+    'html[data-vta-hend] .ytp-ce-covering-overlay,html[data-vta-hend] .videowall-endscreen,html[data-vta-hend] .ytp-autonav-endscreen-countdown-overlay,' +
+    'html[data-vta-hrel] ytm-item-section-renderer[section-identifier="related-items"],' +
+    'html[data-vta-hrel] ytm-watch-next-secondary-results-renderer,' +
+    'html[data-vta-hrel] ytm-single-column-watch-next-results-renderer ytm-video-with-context-renderer,' +
+    'html[data-vta-hdood] ytm-doodle-renderer,html[data-vta-hdood] img[src*="/logos/doodles/"]' +
+    '{display:none!important}' +
     'html[data-vta-pip] .player-controls-content,html[data-vta-pip] .ytp-unmute,html[data-vta-pip] .player-controls-background{display:none!important}';
   (function addCss() {
     var h = document.head || document.documentElement;
@@ -195,9 +216,10 @@
   }
   function loadSponsor(id) {
     sbVid = id; sbSegs = [];
-    if (!id || !cfg().sponsor) return;
+    var cats = (C.sbcats || []);
+    if (!id || !cats.length) return;
     fetch('https://sponsor.ajay.app/api/skipSegments?videoID=' + id +
-      '&categories=' + encodeURIComponent('["sponsor","selfpromo","interaction"]'))
+      '&categories=' + encodeURIComponent(JSON.stringify(cats)))
       .then(function (r) { return r.ok ? r.json() : []; })
       .then(function (a) { if (sbVid === id) sbSegs = (a || []).map(function (x) { return x.segment; }); })
       .catch(function () {});
@@ -221,12 +243,14 @@
     return lower(base, netCap);
   }
   function player() { return document.getElementById('movie_player') || document.querySelector('.html5-video-player'); }
+  var lowOn = false;   // đang tắt màn hình + bật tiết kiệm → 144p
   function applyQ() {
     var p = player();
     if (!p || !p.getAvailableQualityLevels) return false;
     var av = p.getAvailableQualityLevels();
     if (!av || !av.length) return false;
-    var t = targetQ();
+    var t = lowOn ? 'tiny' : targetQ();
+    if (!t && restoreQ) { t = restoreQ; }
     if (!t) return true;
     var rank = QR.indexOf(t), pick = null, low = null;
     for (var i = 0; i < av.length; i++) {
@@ -242,12 +266,37 @@
     note('chất lượng ' + pick);
     return true;
   }
+  var restoreQ = null;   // mức trước khi hạ 144p, để trả lại khi mở màn hình
+  window.__vtaLow = function (on) {
+    var want2 = !!on && (C.low === 'always' || (C.low === 'cell' && C.cell));
+    if (want2 === lowOn) return;
+    var p = player();
+    if (want2) { try { restoreQ = p && p.getPlaybackQuality ? p.getPlaybackQuality() : null; } catch (e) {} }
+    lowOn = want2;
+    note('144p khi tắt màn hình: ' + lowOn);
+    applyQ();
+    if (!lowOn) restoreQ = null;
+  };
   function tickQuality() {
     var id = videoId();
-    if (id !== qVid) { qVid = id; qDone = false; qTries = 0; spDone = false; stalls = []; C = cfg(); }
+    if (id !== qVid) {
+      qVid = id; qDone = false; qTries = 0; spDone = false; stalls = []; C = cfg();
+      subDone = false; subTries = 0; ab = null; endFired = false; resumeT = 0;
+      if (id && C.resume && location.pathname === '/watch' && !/[?&](t|start)=/.test(location.search)) {
+        try { resumeT = +VTA.resumeAt(id) || 0; } catch (e) {}
+      }
+    }
     if (!id) return;
     if (!qDone && qTries++ < 60) qDone = applyQ();
     var v = document.querySelector('video');
+    if (v && resumeT > 0 && v.readyState > 0 && isFinite(v.duration) && !document.querySelector('.ad-showing')) {
+      var rt = resumeT; resumeT = 0;
+      if (v.currentTime < rt - 5) {
+        v.currentTime = rt;
+        try { VTA.toast('Xem tiếp từ ' + mmss(rt)); } catch (e) {}
+      }
+    }
+    if (v && C.gain && C.gain !== 1 && srcFor !== v) setGain(C.gain);
     if (v && !spDone && !v.paused && v.readyState > 1 && !document.querySelector('.ad-showing')) {
       spDone = true;
       if (C.speed && C.speed !== 1) v.playbackRate = C.speed;
@@ -274,6 +323,158 @@
     applyQ();
     try { VTA.toast('Mạng yếu, đã hạ xuống ' + (QN[netCap] || netCap) + ' cho đỡ giật'); } catch (x) {}
   }, true);
+
+  // ---------- 5d) Lặp, lặp đoạn A–B, hết video thì dừng / phát hàng chờ, lịch sử, xem tiếp ----------
+  var loopOn = false, ab = null, stopEnd = false, endFired = false, lastProg = 0, resumeT = 0;
+  function mmss(t) {
+    t = Math.floor(t || 0);
+    var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = t % 60;
+    return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (x < 10 ? '0' : '') + x;
+  }
+  function info(id) {
+    var d = DET[id] || {};
+    var title = d.title || (document.title || '').replace(/ - YouTube$/, '');
+    var author = d.author, ch = d.ch;
+    if (!author) {
+      var a = document.querySelector('ytm-slim-owner-renderer .slim-owner-channel-name, ytm-slim-owner-renderer a[href^="/@"], .slim-owner-channel-name');
+      author = a ? (a.textContent || '').trim() : '';
+    }
+    return { title: title, author: author || '', ch: ch || '' };
+  }
+  document.addEventListener('timeupdate', function (e) {
+    var v = e.target;
+    if (!v || v.tagName !== 'VIDEO' || location.pathname !== '/watch') return;
+    if (document.querySelector('.ad-showing')) return;
+    var t = v.currentTime, d = v.duration;
+    if (ab && ab.b > ab.a && t >= ab.b) { v.currentTime = ab.a; return; }
+    if (!isFinite(d) || d <= 0) return;
+    var nearEnd = d - t < 0.7;
+    if (nearEnd && !endFired) {
+      endFired = true;
+      if (loopOn) { v.currentTime = 0; endFired = false; play(v); return; }
+      if (stopEnd) {
+        stopEnd = false; want = false; rawPause.call(v);
+        try { VTA.sleepDone(); } catch (x) {}
+        return;
+      }
+      var nx = '';
+      try { nx = VTA.queueNext(); } catch (x) {}
+      if (nx) {
+        try { sessionStorage.setItem('vtaAuto', '1'); } catch (x) {}
+        location.href = '/watch?v=' + nx;
+      }
+    }
+    if (!nearEnd) endFired = false;
+    var now = Date.now();
+    if (now - lastProg > 10000 && !v.paused) {
+      lastProg = now;
+      var id = videoId(), inf = info(id);
+      try { VTA.progress(id, t, d, inf.title, inf.author, inf.ch); } catch (x) {}
+    }
+  }, true);
+  // Trang mới mở từ hàng chờ khi đang tắt màn hình: giữ phát tiếp
+  try {
+    if (sessionStorage.getItem('vtaAuto')) {
+      sessionStorage.removeItem('vtaAuto');
+      setTimeout(function () { try { if (VTA.isBg()) window.__vtaBg(true, true); } catch (x) {} }, 0);
+    }
+  } catch (e) {}
+
+  // ---------- 5e) Tăng âm lượng quá 100% ----------
+  var actx = null, gainNode = null, srcFor = null;
+  function setGain(g) {
+    var v = document.querySelector('video');
+    if (!v || (g === 1 && !actx)) return;
+    try {
+      if (!actx) {
+        actx = new (window.AudioContext || window.webkitAudioContext)();
+        gainNode = actx.createGain();
+        gainNode.connect(actx.destination);
+      }
+      if (srcFor !== v) { actx.createMediaElementSource(v).connect(gainNode); srcFor = v; }
+      gainNode.gain.value = g;
+      if (actx.state === 'suspended') actx.resume();
+    } catch (e) { note('âm lượng lỗi ' + e.name); }
+  }
+  document.addEventListener('play', function () { if (actx && actx.state === 'suspended') actx.resume(); }, true);
+
+  // ---------- 5f) Phụ đề tiếng Việt ----------
+  var subDone = false, subTries = 0;
+  function tickSubs() {
+    if (subDone || !C.subs || C.subs === 'off' || location.pathname !== '/watch') return;
+    var p = player();
+    if (!p || !p.getOption || subTries++ > 25) return;
+    try { if (p.loadModule) p.loadModule('captions'); } catch (e) {}
+    var list = [];
+    try { list = p.getOption('captions', 'tracklist') || []; } catch (e) { return; }
+    if (!list.length) { if (subTries > 12) subDone = true; return; }
+    subDone = true;
+    var vi = null, base = null;
+    for (var i = 0; i < list.length; i++) {
+      if (/^vi/.test(list[i].languageCode)) vi = list[i];
+      if (!base && list[i].kind !== 'asr') base = list[i];
+    }
+    base = base || list[0];
+    try {
+      if (vi) p.setOption('captions', 'track', vi);
+      else if (C.subs === 'vi_tr') p.setOption('captions', 'track', { languageCode: base.languageCode, translationLanguage: { languageCode: 'vi', languageName: 'Tiếng Việt' } });
+      else if (p.unloadModule) p.unloadModule('captions');
+    } catch (e) { note('phụ đề lỗi ' + e.name); }
+  }
+
+  // ---------- 5g) Chặn kênh / từ khoá + dọn giao diện ----------
+  var blockSig = '', bWords = [], bChans = [], scanStamp = 1;
+  function tickBlock() {
+    var h = document.documentElement;
+    h.toggleAttribute('data-vta-hc', !!C.hc);
+    h.toggleAttribute('data-vta-hend', !!C.hend);
+    h.toggleAttribute('data-vta-hrel', !!C.hrel);
+    h.toggleAttribute('data-vta-hdood', !!C.hdood);
+    var b = C.block || {}, sig = JSON.stringify(b);
+    if (sig !== blockSig) {
+      blockSig = sig; scanStamp++;
+      var lc = function (x) { return String(x).toLowerCase().trim(); };
+      bWords = (b.words || []).map(lc).filter(Boolean);
+      bChans = (b.channels || []).map(lc).filter(Boolean);
+    }
+    if (!bWords.length && !bChans.length) return;
+    if (tickN % 30 === 0) scanStamp++;   // khoảng 9 giây quét lại một lần cho chắc
+    var els = document.querySelectorAll('ytm-rich-item-renderer,ytm-video-with-context-renderer,ytm-compact-video-renderer,' +
+      'ytm-reel-item-renderer,ytm-shorts-lockup-view-model,ytm-video-card-renderer,ytm-playlist-video-renderer,ytm-media-item');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.__vtaS === scanStamp) continue;   // đã xét rồi, bỏ qua cho nhẹ
+      el.__vtaS = scanStamp;
+      var txt = (el.textContent || '').toLowerCase(), hit = false;
+      for (var j = 0; j < bWords.length && !hit; j++) hit = txt.indexOf(bWords[j]) >= 0;
+      for (var k = 0; k < bChans.length && !hit; k++) hit = txt.indexOf(bChans[k]) >= 0;
+      el.style.display = hit ? 'none' : '';
+    }
+  }
+
+  // ---------- 5h) Link chia sẻ sạch (bỏ mã theo dõi ?si=) ----------
+  function cleanUrl(u) {
+    try {
+      var x = new URL(u, location.href);
+      if (!/(^|\.)youtu(\.be|be\.com)$/.test(x.hostname)) return u;
+      ['si', 'pp', 'feature', 'ab_channel', 'embeds_referring_euri', 'source_ve_path', 'app'].forEach(function (k) { x.searchParams.delete(k); });
+      return x.toString();
+    } catch (e) { return u; }
+  }
+  try {
+    navigator.share = function (d) {
+      d = d || {};
+      try { VTA.share(cleanUrl(d.url || d.text || ''), d.title || ''); } catch (e) {}
+      return Promise.resolve();
+    };
+    navigator.canShare = function () { return true; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      var cw = navigator.clipboard.writeText.bind(navigator.clipboard);
+      navigator.clipboard.writeText = function (t) {
+        return cw(String(t).replace(/https?:\/\/\S+/g, function (u) { return cleanUrl(u); }));
+      };
+    }
+  } catch (e) {}
 
   // ---------- 5c) Số lượt không thích (Return YouTube Dislike) + ẩn Shorts ----------
   var dlFor = '', dlN = null;
@@ -362,8 +563,10 @@
   // Phần nhẹ chạy mỗi 0,3 giây; phần dò giao diện chạy mỗi 0,9 giây cho đỡ tốn máy.
   var tickN = 0;
   setInterval(function () {
-    var list = (tickN++ % 3 === 0) ? [tickReport, tickAds, tidyUi, tickSponsor, tickQuality, tickDislike]
-      : [tickReport, tickAds, tickQuality];
+    var n = tickN++;
+    var list = [tickReport, tickAds, tickSponsor, tickQuality];
+    if (n % 3 === 0) list.push(tidyUi, tickDislike, tickSubs);
+    if (n % 5 === 0) list.push(tickBlock);
     list.forEach(function (f) {
       try { f(); } catch (e) { console.warn('VTA ' + f.name + ': ' + e); }
     });
@@ -396,12 +599,34 @@
   // App báo cài đặt vừa đổi; now = áp dụng luôn cho video đang xem
   window.__vtaCfg = function (now) {
     C = cfg();
+    tickBlock();
     if (now) {
       qDone = applyQ();
       var v = document.querySelector('video');
       if (v) v.playbackRate = C.speed || 1;
     }
   };
+  window.__vtaInfo = function () {
+    var v = document.querySelector('video'), id = location.pathname === '/watch' ? videoId() : '', inf = info(id);
+    if (!inf.ch && lastChan && /^\/(@|channel)/.test(location.pathname)) { inf.ch = lastChan.id; inf.author = lastChan.name; }
+    return JSON.stringify({
+      id: id, t: v ? v.currentTime : 0, dur: v && isFinite(v.duration) ? v.duration : 0,
+      title: inf.title, author: inf.author, ch: inf.ch, loop: loopOn,
+      a: ab ? ab.a : -1, b: ab ? ab.b : -1, rate: v ? v.playbackRate : 1
+    });
+  };
+  window.__vtaLoop = function (on) { loopOn = !!on; };
+  // Lặp đoạn: 'a' = đặt điểm A tại chỗ đang xem, 'b' = đặt điểm B, khác = tắt
+  window.__vtaAB = function (k) {
+    var v = document.querySelector('video');
+    if (!v) return;
+    if (k === 'a') ab = { a: v.currentTime, b: -1 };
+    else if (k === 'b' && ab) { ab.b = v.currentTime; if (ab.b <= ab.a + 1) ab = null; else v.currentTime = ab.a; }
+    else ab = null;
+  };
+  window.__vtaGain = function (g) { C.gain = g; setGain(g); };
+  window.__vtaRate = function (r) { var v = document.querySelector('video'); if (v) v.playbackRate = r; };
+  window.__vtaStopEnd = function (on) { stopEnd = !!on; };
   window.__vtaCastInfo = function () {
     var v = document.querySelector('video');
     return JSON.stringify([videoId(), v ? Math.floor(v.currentTime) : 0]);

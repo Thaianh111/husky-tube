@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Thư viện HuskyTube</title>
+<style>
+  :root { --bg:#fff; --fg:#0f0f0f; --sub:#606060; --line:#e5e5e5; --chip:#f2f2f2; --red:#e2211e; }
+  html.dark { --bg:#0f0f0f; --fg:#f1f1f1; --sub:#aaa; --line:#272727; --chip:#272727; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.35 Roboto, Arial, sans-serif; -webkit-user-select:none; user-select:none; }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); }
+  .top { display:flex; align-items:center; gap:10px; padding:10px 12px 6px; }
+  .top b { font-size:18px; flex:1; }
+  .top b span { color:#fff; background:var(--red); border-radius:6px; padding:1px 6px; margin-right:6px; font-size:14px; }
+  .x { border:0; background:var(--chip); color:var(--fg); border-radius:16px; padding:6px 12px; font-size:14px; }
+  nav { display:flex; gap:8px; overflow-x:auto; padding:6px 12px 10px; scrollbar-width:none; }
+  nav::-webkit-scrollbar { display:none; }
+  nav button { flex:none; border:0; border-radius:8px; padding:7px 12px; background:var(--chip); color:var(--fg); font-size:14px; }
+  nav button.on { background:var(--fg); color:var(--bg); }
+  main { padding:8px 12px 80px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 10px; }
+  .bar button { border:0; border-radius:18px; padding:8px 14px; background:var(--chip); color:var(--fg); font-size:14px; }
+  .bar button.red { background:var(--red); color:#fff; }
+  .v { display:flex; gap:10px; padding:6px 0; align-items:flex-start; content-visibility:auto; contain-intrinsic-size:auto 84px; }
+  .v img { width:136px; height:76px; object-fit:cover; border-radius:8px; background:var(--chip); flex:none; }
+  .v .t { flex:1; min-width:0; }
+  .v .n { font-size:14px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .v .s { color:var(--sub); font-size:12px; margin-top:3px; }
+  .v .m { border:0; background:none; color:var(--sub); font-size:20px; padding:2px 6px; }
+  .row { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  .row .n { flex:1; }
+  .row button { border:0; background:var(--chip); color:var(--fg); border-radius:14px; padding:5px 10px; }
+  .empty { color:var(--sub); text-align:center; padding:40px 16px; }
+  h4 { margin:16px 0 6px; }
+  input { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); font-size:15px; -webkit-user-select:text; user-select:text; }
+  .sheet { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; z-index:9; }
+  .sheet.on { display:flex; }
+  .sheet div { background:var(--bg); width:100%; border-radius:14px 14px 0 0; padding:8px 0 16px; }
+  .sheet button { display:block; width:100%; text-align:left; border:0; background:none; color:var(--fg); font-size:15px; padding:13px 18px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><b><span>VTA</span>Thư viện</b><button class="x" id="close">Đóng</button></div>
+  <nav id="tabs">
+    <button data-t="feed">Kênh theo dõi</button>
+    <button data-t="queue">Hàng chờ</button>
+    <button data-t="lists">Danh sách phát</button>
+    <button data-t="history">Lịch sử</button>
+    <button data-t="block">Chặn</button>
+  </nav>
+</header>
+<main id="main"></main>
+<div class="sheet" id="sheet"><div id="sheetBox"></div></div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  if (q.get('dark') === 'true') document.documentElement.className = 'dark';
+  var tab = q.get('tab') || 'feed', feed = null, openList = null;
+  var M = document.getElementById('main');
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  function data(k) { try { return JSON.parse(LIB.data(k)); } catch (e) { return k === 'lists' || k === 'block' ? {} : []; } }
+  function ago(iso) {
+    var d = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (!(d >= 0)) return '';
+    if (d < 3600) return Math.max(1, Math.round(d / 60)) + ' phút trước';
+    if (d < 86400) return Math.round(d / 3600) + ' giờ trước';
+    if (d < 86400 * 30) return Math.round(d / 86400) + ' ngày trước';
+    return Math.round(d / 86400 / 30) + ' tháng trước';
+  }
+  function mmss(t) { t = Math.floor(t || 0); var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s; }
+
+  var items = [];   // video đang hiện, theo chỉ số
+  function vrow(v, sub, menu) {
+    items.push(v);
+    var i = items.length - 1;
+    return '<div class="v" data-i="' + i + '"><img loading="lazy" decoding="async" src="https://i.ytimg.com/vi/' + esc(v.id) + '/mqdefault.jpg">' +
+      '<div class="t"><div class="n">' + esc(v.title || v.id) + '</div><div class="s">' + esc(sub) + '</div></div>' +
+      '<button class="m" data-menu="' + menu + '" data-i="' + i + '">⋮</button></div>';
+  }
+  function empty(t) { return '<div class="empty">' + t + '</div>'; }
+
+  function render() {
+    items = [];
+    [].forEach.call(document.querySelectorAll('#tabs button'), function (b) { b.className = b.dataset.t === tab ? 'on' : ''; });
+    var h = '';
+    if (tab === 'feed') {
+      var ch = data('channels');
+      if (!ch.length) h = empty('Chưa theo dõi kênh nào.<br><br>Đang xem video, bấm nút ⋯ trên video → "Theo dõi kênh này". Không cần đăng nhập.');
+      else {
+        h = '<div class="bar"><button id="reload">Tải lại</button><button id="chans">' + ch.length + ' kênh</button></div>';
+        if (!feed) { h += empty('Đang tải video mới…'); LIB.feed(false); }
+        else if (!feed.length) h += empty('Không tải được. Kiểm tra mạng rồi bấm Tải lại.');
+        else feed.forEach(function (v) { h += vrow(v, v.author + ' · ' + ago(v.pub), 'feed'); });
+      }
+    } else if (tab === 'queue') {
+      var qu = data('queue');
+      if (!qu.length) h = empty('Hàng chờ trống.<br><br>Bấm ⋯ trên video → "Thêm vào hàng chờ". Hết video này app tự phát video kế tiếp, kể cả lúc tắt màn hình.');
+      else {
+        h = '<div class="bar"><button class="red" id="playq">▶ Phát hàng chờ</button><button id="clearq">Xoá hết</button></div>';
+        qu.forEach(function (v) { h += vrow(v, v.author || '', 'queue'); });
+      }
+    } else if (tab === 'lists') {
+      var ls = data('lists'), names = Object.keys(ls);
+      if (openList && ls[openList]) {
+        h = '<div class="bar"><button id="back">← Danh sách</button><button class="red" id="playl">▶ Phát tất cả</button><button id="dell">Xoá danh sách</button></div><h4>' + esc(openList) + '</h4>';
+        if (!ls[openList].length) h += empty('Danh sách trống.');
+        ls[openList].forEach(function (v) { h += vrow(v, v.author || '', 'list'); });
+      } else {
+        openList = null;
+        if (!names.length) h = empty('Chưa có danh sách phát.<br><br>Bấm ⋯ trên video → "Thêm vào danh sách phát".');
+        names.forEach(function (n) {
+          h += '<div class="row" data-list="' + esc(n) + '"><span class="n">📃 ' + esc(n) + '</span><span style="color:var(--sub)">' + ls[n].length + ' video</span></div>';
+        });
+      }
+    } else if (tab === 'history') {
+      var hi = data('history');
+      if (!hi.length) h = empty('Chưa có lịch sử.');
+      else {
+        h = '<div class="bar"><button id="clearh">Xoá lịch sử</button></div>';
+        hi.forEach(function (v) {
+          var p = v.dur > 0 ? ' · đã xem ' + mmss(v.t) + '/' + mmss(v.dur) : '';
+          h += vrow(v, (v.author || '') + p, 'history');
+        });
+      }
+    } else if (tab === 'block') {
+      var bl = data('block'), cs = bl.channels || [], ws = bl.words || [];
+      h = '<h4>Từ khoá bị chặn</h4><input id="word" placeholder="Gõ từ khoá rồi bấm Enter (vd: review, drama)">';
+      ws.forEach(function (w) { h += '<div class="row"><span class="n">' + esc(w) + '</span><button data-unblock="words" data-v="' + esc(w) + '">Bỏ chặn</button></div>'; });
+      h += '<h4>Kênh bị chặn</h4>';
+      if (!cs.length) h += '<div style="color:var(--sub)">Bấm ⋯ trên video → "Chặn kênh này".</div>';
+      cs.forEach(function (w) { h += '<div class="row"><span class="n">' + esc(w) + '</span><button data-unblock="channels" data-v="' + esc(w) + '">Bỏ chặn</button></div>'; });
+    }
+    M.innerHTML = h;
+    window.scrollTo(0, 0);
+  }
+
+  function sheet(btns) {
+    var box = document.getElementById('sheetBox');
+    box.innerHTML = '';
+    btns.forEach(function (b) {
+      var e = document.createElement('button');
+      e.textContent = b[0];
+      e.onclick = function () { close(); b[1](); };
+      box.appendChild(e);
+    });
+    document.getElementById('sheet').className = 'sheet on';
+  }
+  function close() { document.getElementById('sheet').className = 'sheet'; }
+  document.getElementById('sheet').onclick = function (e) { if (e.target.id === 'sheet') close(); };
+
+  function menu(kind, v) {
+    var b = [['▶  Phát', function () { LIB.play(v.id); }]];
+    if (kind !== 'queue') b.push(['➕  Thêm vào hàng chờ', function () { LIB.toQueue(JSON.stringify(v)); }]);
+    if (kind === 'queue') b.push(['🗑  Xoá khỏi hàng chờ', function () { LIB.remove('queue', v.id); render(); }]);
+    if (kind === 'history') b.push(['🗑  Xoá khỏi lịch sử', function () { LIB.remove('history', v.id); render(); }]);
+    if (kind === 'list') b.push(['🗑  Xoá khỏi danh sách', function () { LIB.listRemoveItem(openList, v.id); render(); }]);
+    sheet(b);
+  }
+
+  document.getElementById('tabs').onclick = function (e) {
+    var t = e.target.dataset && e.target.dataset.t;
+    if (t) { tab = t; openList = null; render(); }
+  };
+  document.getElementById('close').onclick = function () { LIB.close(); };
+  M.onclick = function (e) {
+    var el = e.target, id = el.id;
+    if (el.dataset.menu) { menu(el.dataset.menu, items[+el.dataset.i]); return; }
+    if (id === 'reload') { feed = null; M.innerHTML = empty('Đang tải video mới…'); LIB.feed(true); return; }
+    if (id === 'playq') return LIB.playQueue();
+    if (id === 'clearq') { if (confirm('Xoá hết hàng chờ?')) { LIB.clear('queue'); render(); } return; }
+    if (id === 'clearh') { if (confirm('Xoá toàn bộ lịch sử xem?')) { LIB.clear('history'); render(); } return; }
+    if (id === 'back') { openList = null; render(); return; }
+    if (id === 'playl') return LIB.playList(openList);
+    if (id === 'dell') { if (confirm('Xoá danh sách "' + openList + '"?')) { LIB.listDelete(openList); openList = null; render(); } return; }
+    if (id === 'chans') {
+      sheet(data('channels').map(function (c) {
+        return ['Bỏ theo dõi: ' + c.name, function () { LIB.unfollow(c.id); feed = null; render(); }];
+      }));
+      return;
+    }
+    if (el.dataset.unblock) { LIB.blockRemove(el.dataset.unblock, el.dataset.v); render(); return; }
+    var row = el.closest('.row[data-list]');
+    if (row) { openList = row.dataset.list; render(); return; }
+    var v = el.closest('.v');
+    if (v) LIB.play(items[+v.dataset.i].id);
+  };
+  M.addEventListener('keydown', function (e) {
+    if (e.target.id === 'word' && e.key === 'Enter' && e.target.value.trim()) {
+      LIB.blockAdd('words', e.target.value); render();
+    }
+  });
+
+  window.onFeed = function (a) { feed = a || []; if (tab === 'feed') render(); };
+  window.refresh = function () { if (tab !== 'feed' || feed) render(); };
+  render();
+})();
+</script>
+</body>
+</html>
