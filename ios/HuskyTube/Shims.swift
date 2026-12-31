@@ -30,6 +30,20 @@ enum Shims {
 })();
 """#
 
+    /// Cầu nối cho trình duyệt AK (web_inject.js gọi VTA.onState / onRect / blocked / toast).
+    static let ak = #"""
+(function () {
+  if (window.VTA) return;
+  function post(m, a) { try { window.webkit.messageHandlers.vta.postMessage({ m: m, a: a || [] }); } catch (e) {} }
+  window.VTA = {
+    onState: function (p, t) { post('onState', [p, t]); },
+    onRect: function (l, t, w, h, vw, vh) { post('onRect', [l, t, w, h, vw, vh]); },
+    blocked: function () { post('blocked'); },
+    toast: function (t) { post('toast', [t]); }
+  };
+})();
+"""#
+
     static let lib = #"""
 (function () {
   function post(m, a) { try { window.webkit.messageHandlers.lib.postMessage({ m: m, a: a || [] }); } catch (e) {} }
@@ -64,6 +78,15 @@ enum Shims {
 """#
 
     static let changelog = """
+Bản iPhone 1.1
+• Thêm trình duyệt xem phim AK như bản Android: chặn quảng cáo, popup, tự nhảy web bậy; trang chủ ghim web phim; dấu trang ☆; chế độ máy tính; xoá lịch sử web phim. Mở bằng chữ AK cạnh logo YouTube hoặc Bánh răng → Mở AK. Link ngoài YouTube cũng mở trong AK.
+• Ô video nhỏ trong app: bấm ⌄ trên video (hoặc ⋯ → Thu nhỏ video) để lướt tiếp; chạm ô nhỏ để mở lớn, kéo để dời, có nút ⏯ ⧉ ✕.
+• Vuốt trên video: nửa trái lên/xuống chỉnh độ sáng, nửa phải chỉnh âm lượng, vuốt ngang để tua. Có cả trong AK.
+• Xoay ngang điện thoại là video phủ cả màn hình.
+• Khoá cảm ứng cho con nít xem (⋯ → Khoá cảm ứng, giữ nút 🔒 2 giây để mở).
+• Chọn giao diện Sáng / Tối / Theo máy.
+• Sao chép nhật ký lỗi để gửi khi báo lỗi.
+
 Bản iPhone 1.0
 • HuskyTube có bản iPhone, cài bằng TrollStore.
 • Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, điều khiển ở màn hình khoá và tai nghe.
@@ -75,6 +98,5 @@ Bản iPhone 1.0
 • Lu (game Lu Troll) chạy chơi trong app, bật / tắt trong Bánh răng.
 • Vuốt từ mép trái để quay lại trang trước.
 
-Chưa có ở bản iPhone: ô video nhỏ trong app, vuốt chỉnh sáng / âm lượng, trình duyệt AK.
 """
 }

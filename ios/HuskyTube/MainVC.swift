@@ -6,7 +6,7 @@ import Network
 /// HuskyTube iPhone — VTA Studio (Võ Thái Anh).
 /// Trang m.youtube.com trong WKWebView + cùng đoạn script chặn quảng cáo / tính năng của bản Android.
 final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
-    static let version = "1.0"
+    static let version = "1.1"
     static let home = URL(string: "https://m.youtube.com/")!
 
     private var web: WKWebView!
@@ -28,6 +28,19 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     private let gearBtn = UIButton(type: .system)
     private var headerOk = false
     private var pendingURL: URL?
+    // ô video nhỏ trong app (giống bản Android): trang đang phát thu nhỏ xuống góc, lướt tiếp trang khác
+    private var mini: WKWebView?
+    private let miniBox = UIView()
+    private var miniRect = CGRect.zero
+    private var miniOrigin = CGPoint.zero
+    private var miniW: CGFloat = 0
+    private let minBtn = UIButton(type: .system)
+    private var fakeFull = false                  // xoay ngang = video phủ cả màn hình
+    private var blockList: WKContentRuleList?
+    private var lockView: UIView?
+    private var akVC: AKVC?
+    private static var gKey = 0
+    private func pw() -> WKWebView { mini ?? web }    // trang đang phát nhạc
 
     // ================================================================ khởi tạo
     override func viewDidLoad() {
@@ -35,28 +48,14 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         view.backgroundColor = .systemBackground
         if let p = Bundle.main.path(forResource: "vta_inject", ofType: "js"), let s = try? String(contentsOfFile: p) { injectJS = s }
 
-        let cfg = WKWebViewConfiguration()
-        cfg.allowsInlineMediaPlayback = true
-        cfg.allowsPictureInPictureMediaPlayback = true
-        cfg.mediaTypesRequiringUserActionForPlayback = []
-        cfg.applicationNameForUserAgent = "Version/16.0 Mobile/15E148 Safari/604.1"
-        let uc = cfg.userContentController
-        uc.addUserScript(WKUserScript(source: Shims.vta, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        uc.addUserScript(WKUserScript(source: injectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        uc.add(WeakHandler(self), name: "vta")
-
-        web = WKWebView(frame: view.bounds, configuration: cfg)
-        web.uiDelegate = self
-        web.navigationDelegate = self
-        web.allowsBackForwardNavigationGestures = true
-        web.scrollView.contentInsetAdjustmentBehavior = .never
-        web.isOpaque = false
-        web.backgroundColor = .systemBackground
+        web = makeWeb()
         view.addSubview(web)
+        setupMiniBox()
 
-        for (b, t, sel) in [(castBtn, "📺", #selector(castTapped)), (moreBtn, "⋯", #selector(moreTapped)), (gearBtn, "⚙︎", #selector(gearTapped))] {
+        for (b, t, sel) in [(minBtn, "⌄", #selector(minTapped)), (castBtn, "📺", #selector(castTapped)),
+                            (moreBtn, "⋯", #selector(moreTapped)), (gearBtn, "⚙︎", #selector(gearTapped))] {
             b.setTitle(t, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: t == "⋯" ? 22 : 17, weight: .bold)
+            b.titleLabel?.font = .systemFont(ofSize: t == "⋯" || t == "⌄" ? 22 : 17, weight: .bold)
             b.setTitleColor(.white, for: .normal)
             b.backgroundColor = UIColor.black.withAlphaComponent(0.55)
             b.layer.cornerRadius = 18
@@ -81,6 +80,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         nc.addObserver(self, selector: #selector(willResign), name: UIApplication.willResignActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(toFg), name: UIApplication.didBecomeActiveNotification, object: nil)
 
+        applyTheme(reload: false)
         compileBlocker { [weak self] in
             guard let self = self else { return }
             self.web.load(URLRequest(url: self.pendingURL ?? MainVC.home))
@@ -94,12 +94,46 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         }
     }
 
+    private func makeWeb() -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.allowsPictureInPictureMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.applicationNameForUserAgent = "Version/16.0 Mobile/15E148 Safari/604.1"
+        let uc = cfg.userContentController
+        uc.addUserScript(WKUserScript(source: Shims.vta, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        uc.addUserScript(WKUserScript(source: injectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        uc.add(WeakHandler(self), name: "vta")
+        if let b = blockList { uc.add(b) }
+        let top = view.safeAreaInsets.top
+        let w = WKWebView(frame: CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top), configuration: cfg)
+        w.uiDelegate = self
+        w.navigationDelegate = self
+        w.allowsBackForwardNavigationGestures = true
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        w.isOpaque = false
+        w.backgroundColor = .systemBackground
+        // vuốt sáng / âm lượng / tua trên video; giữ đối tượng cử chỉ sống cùng trang
+        let g = VideoGestures(web: w, host: view, zone: { [weak self, weak w] in
+            guard let s = self, let w = w, w === s.web, s.on("gesture") else { return nil }
+            if s.fakeFull { return w.bounds }
+            return s.videoRect.width > 0 ? s.videoRect : nil
+        }, onSeek: { [weak self] n in self?.js("__vtaSeek(\(n))") })
+        objc_setAssociatedObject(w, &MainVC.gKey, g, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return w
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let top = view.safeAreaInsets.top
+        let top = fakeFull ? 0 : view.safeAreaInsets.top
         web.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
+        if mini != nil { fitMini() }
+        lockView?.frame = view.bounds
         placeButtons()
     }
+
+    override var prefersStatusBarHidden: Bool { fakeFull }
+    override var prefersHomeIndicatorAutoHidden: Bool { fakeFull }
 
     /// Lớp chặn quảng cáo của WebKit (chặn tên miền / đường dẫn quảng cáo trước khi tải).
     private func compileBlocker(_ done: @escaping () -> Void) {
@@ -111,7 +145,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         let json = "[" + rules.joined(separator: ",") + "]"
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "vta-ads", encodedContentRuleList: json) { [weak self] list, _ in
             DispatchQueue.main.async {
-                if let l = list { self?.web.configuration.userContentController.add(l) }
+                if let l = list { self?.blockList = l; self?.web.configuration.userContentController.add(l) }
                 done()
             }
         }
@@ -123,7 +157,8 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         if web == nil || web.url == nil { pendingURL = u } else { web.load(URLRequest(url: u)) }
     }
 
-    private func js(_ s: String) { web.evaluateJavaScript(s, completionHandler: nil) }
+    /// Lệnh cho trang đang phát (ô nhỏ nếu có, không thì trang chính).
+    private func js(_ s: String) { pw().evaluateJavaScript(s, completionHandler: nil) }
 
     // ================================================================ cầu nối JS → app
     func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -132,17 +167,26 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         func str(_ i: Int) -> String { i < a.count ? "\(a[i])" : "" }
         func num(_ i: Int) -> Double { i < a.count ? ((a[i] as? NSNumber)?.doubleValue ?? 0) : 0 }
         func flag(_ i: Int) -> Bool { i < a.count ? ((a[i] as? NSNumber)?.boolValue ?? false) : false }
+        let src = message.webView
         switch m {
         case "onState":
+            // đang có ô nhỏ mà mở video khác ở trang chính → tắt ô nhỏ
+            if flag(0), mini != nil, src === web, (web.url?.path ?? "").hasPrefix("/watch") || (web.url?.path ?? "").hasPrefix("/shorts") { closeMini() }
+            guard src === pw() else { return }
             playing = flag(0); nowTitle = str(1)
+            if playing { PlayerHub.target = pw() }
             updateNowPlaying()
         case "onRect":
-            videoRect = CGRect(x: num(0), y: num(1), width: num(2), height: num(3))
+            let r = CGRect(x: num(0), y: num(1), width: num(2), height: num(3))
+            if let mm = mini, src === mm { if r.width > 0 && r != miniRect { miniRect = r; fitMini() }; return }
+            guard src === web else { return }
+            videoRect = r
             placeButtons()
         case "headerOk":
+            guard src === web else { return }
             headerOk = flag(0); placeButtons()
         case "openMenu": gearMenu()
-        case "openWeb": toast("Bản iPhone chưa có trình duyệt AK")
+        case "openWeb": openAK()
         case "toast": toast(str(0))
         case "setWeak": if flag(0) && net == "ok" { net = "weak" }
         case "castTv": castToTv()
@@ -175,7 +219,6 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
             "low": d.string(forKey: "low") ?? "cell",
             "gain": d.object(forKey: "gain") == nil ? 1.0 : d.double(forKey: "gain"),
             "block": Store.shared.blockObj(),
-            "noak": true,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: c) else { return "{}" }
         return String(data: data, encoding: .utf8) ?? "{}"
@@ -233,7 +276,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         let host = u.host?.lowercased() ?? ""
         let yt = ["youtube.com", "youtu.be", "google.com", "gstatic.com", "googleusercontent.com", "ytimg.com", "googlevideo.com"]
         if action.targetFrame?.isMainFrame != false && !yt.contains(where: { host.contains($0) }) && action.navigationType == .linkActivated {
-            UIApplication.shared.open(u); decisionHandler(.cancel); return
+            openAK(u.absoluteString); decisionHandler(.cancel); return
         }
         decisionHandler(.allow)
     }
@@ -245,16 +288,20 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     // ================================================================ nút trên video + Lu
     private func placeButtons() {
         guard web != nil else { return }
-        let show = videoRect.width > 0 && !(web.url?.path ?? "").hasPrefix("/shorts")
-        castBtn.isHidden = !show; moreBtn.isHidden = !show
+        let show = videoRect.width > 0 && !fakeFull && (web.url?.path ?? "") == "/watch"
+        castBtn.isHidden = !show; moreBtn.isHidden = !show; minBtn.isHidden = !show || mini != nil
         if show {
             let ox = web.frame.minX + videoRect.minX, oy = web.frame.minY + videoRect.minY
-            castBtn.frame = CGRect(x: ox + 8, y: oy + 8, width: 36, height: 36)
-            moreBtn.frame = CGRect(x: ox + 52, y: oy + 8, width: 36, height: 36)
-            view.bringSubviewToFront(castBtn); view.bringSubviewToFront(moreBtn)
+            minBtn.frame = CGRect(x: ox + 8, y: oy + 8, width: 36, height: 36)
+            castBtn.frame = CGRect(x: ox + 52, y: oy + 8, width: 36, height: 36)
+            moreBtn.frame = CGRect(x: ox + 96, y: oy + 8, width: 36, height: 36)
+            [minBtn, castBtn, moreBtn].forEach { view.bringSubviewToFront($0) }
         }
+        lu?.isHidden = fakeFull
+        if mini != nil { view.bringSubviewToFront(miniBox) }
+        if let l = lockView { view.bringSubviewToFront(l) }
         // không gắn được bánh răng lên thanh YouTube thì hiện nút dự phòng
-        gearBtn.isHidden = headerOk
+        gearBtn.isHidden = headerOk || fakeFull
         if !headerOk {
             gearBtn.frame = CGRect(x: view.bounds.width - 48, y: view.safeAreaInsets.top + 6, width: 36, height: 36)
             view.bringSubviewToFront(gearBtn)
@@ -262,6 +309,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     }
 
     @objc private func castTapped() { castToTv() }
+    @objc private func minTapped() { minimize() }
     @objc private func moreTapped() { videoMenu() }
     @objc private func gearTapped() { gearMenu() }
 
@@ -284,6 +332,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
 
     // ================================================================ nền / màn hình khoá
     @objc private func willResign() {
+        if let a = akVC, a.presentingViewController != nil { a.appWillResign(); return }
         // về màn hình chính lúc đang xem → thử bật cửa sổ nổi
         if playing && (d.object(forKey: "pip") == nil || d.bool(forKey: "pip")) && videoRect.width > 0 {
             js("(function(){var v=document.querySelector('video');if(v&&v.webkitSupportsPresentationMode&&v.webkitSupportsPresentationMode('picture-in-picture'))v.webkitSetPresentationMode('picture-in-picture');})()")
@@ -296,12 +345,14 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         Store.shared.flush()
         js("window.__vtaBg&&__vtaBg(true,\(playing))")
         js("window.__vtaLow&&__vtaLow(true)")
+        if mini != nil { web.evaluateJavaScript("window.__vtaBg&&__vtaBg(true,false)", completionHandler: nil) }
     }
 
     @objc private func toFg() {
         if isBg {
             isBg = false
-            js("window.__vtaBg&&__vtaBg(false,\(playing))")
+            // trang trong ô nhỏ vẫn giữ chế độ nền (không bị trang tự dừng), chỉ trang chính trở lại bình thường
+            web.evaluateJavaScript("window.__vtaBg&&__vtaBg(false,\(mini == nil && playing))", completionHandler: nil)
             js("window.__vtaLow&&__vtaLow(false)")
         }
         lu?.start()
@@ -309,14 +360,17 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
 
     private func setupRemote() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in self?.js("window.__vtaPlay&&__vtaPlay()"); return .success }
-        c.pauseCommand.addTarget { [weak self] _ in self?.js("window.__vtaPause&&__vtaPause()"); return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.js("window.__vtaToggle&&__vtaToggle()"); return .success }
+        c.playCommand.addTarget { _ in PlayerHub.run("window.__vtaPlay&&__vtaPlay()"); return .success }
+        c.pauseCommand.addTarget { _ in PlayerHub.run("window.__vtaPause&&__vtaPause()"); return .success }
+        c.togglePlayPauseCommand.addTarget { _ in PlayerHub.run("window.__vtaToggle&&__vtaToggle()"); return .success }
         c.skipForwardCommand.preferredIntervals = [10]
         c.skipBackwardCommand.preferredIntervals = [10]
-        c.skipForwardCommand.addTarget { [weak self] _ in self?.js("window.__vtaSeek&&__vtaSeek(10)"); return .success }
-        c.skipBackwardCommand.addTarget { [weak self] _ in self?.js("window.__vtaSeek&&__vtaSeek(-10)"); return .success }
+        c.skipForwardCommand.addTarget { _ in PlayerHub.run("window.__vtaSeek&&__vtaSeek(10)"); return .success }
+        c.skipBackwardCommand.addTarget { _ in PlayerHub.run("window.__vtaSeek&&__vtaSeek(-10)"); return .success }
     }
+
+    /// Trình duyệt AK báo đang phát gì (màn hình khoá).
+    func nowPlaying(_ title: String, _ isPlaying: Bool) { nowTitle = title; playing = isPlaying; updateNowPlaying() }
 
     private func updateNowPlaying() {
         var info: [String: Any] = [MPMediaItemPropertyTitle: nowTitle.isEmpty ? "HuskyTube" : nowTitle,
@@ -349,7 +403,10 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     private func on(_ k: String, _ def: Bool = true) -> Bool { d.object(forKey: k) == nil ? def : d.bool(forKey: k) }
     private func sw(_ k: String, _ def: Bool = true) -> String { on(k, def) ? "Bật" : "Tắt" }
     private func flip(_ k: String, _ def: Bool = true) { d.set(!on(k, def), forKey: k); pushCfg(false); toast(on(k, def) ? "Đã bật" : "Đã tắt") }
-    private func pushCfg(_ now: Bool) { js("window.__vtaCfg&&__vtaCfg(\(now))") }
+    private func pushCfg(_ now: Bool) {
+        let s = "window.__vtaCfg&&__vtaCfg(\(now))"
+        web.evaluateJavaScript(s, completionHandler: nil); mini?.evaluateJavaScript(s, completionHandler: nil)
+    }
 
     private let qKeys = ["auto", "saver", "360", "480", "720", "1080", "max"]
     private let qNames = ["Tự động theo mạng", "Tiết kiệm dữ liệu (240p)", "360p", "480p", "720p", "1080p", "Cao nhất có thể"]
@@ -365,6 +422,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         sheet("HuskyTube bản iPhone \(MainVC.version)", [
             ("📚 Thư viện: kênh theo dõi, hàng chờ, lịch sử", { self.openLibrary() }),
             ("📺 Chiếu lên tivi (cùng Wi-Fi)", { self.castToTv() }),
+            ("🌐 Mở AK (trình duyệt xem phim)", { self.openAK() }),
             ("🎞 Chất lượng video: \(qn)", { self.qualityMenu() }),
             ("⏩ Tốc độ mặc định: \(speedName(d.object(forKey: "speed") == nil ? 1 : d.double(forKey: "speed")))", { self.speedMenu(now: false) }),
             ("🎧 Tắt màn hình thì hạ 144p: \(low)", { self.lowMenu() }),
@@ -376,11 +434,15 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
             ("👎 Số lượt không thích: \(sw("dislike"))", { self.flip("dislike") }),
             ("🪟 Cửa sổ nổi ngay", { self.pipNow() }),
             ("🏠 Về màn hình chính thì cửa sổ nổi: \(sw("pip"))", { self.flip("pip") }),
+            ("👆 Vuốt sáng / âm lượng / tua trên video: \(sw("gesture"))", { self.flip("gesture") }),
+            ("📱 Xoay ngang là toàn màn hình: \(sw("rotate"))", { self.flip("rotate") }),
             ("🐶 Lu chạy chơi trong app: \(sw("lu"))", { self.setLu(!self.on("lu")) }),
+            ("🌗 Giao diện: \(["Theo máy", "Sáng", "Tối"][min(2, max(0, d.integer(forKey: "theme")))])", { self.themeMenu() }),
             ("🔄 Tải lại trang", { self.web.reload() }),
             ("📝 Có gì mới (bản iPhone \(MainVC.version))", { self.whatsNew() }),
+            ("🐞 Sao chép nhật ký lỗi", { self.copyLog() }),
             ("🐺 Về HuskyTube", {
-                self.alert("HuskyTube iPhone \(MainVC.version)", "Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, cửa sổ nổi, chiếu lên tivi, thư viện riêng không cần đăng nhập.\n\n© VTA Studio — Võ Thái Anh")
+                self.alert("HuskyTube iPhone \(MainVC.version)", "Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, ô video nhỏ, cửa sổ nổi, chiếu lên tivi, thư viện riêng không cần đăng nhập, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
             }),
         ])
     }
@@ -467,7 +529,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     }
 
     private func pipNow() {
-        web.evaluateJavaScript("(function(){var v=document.querySelector('video');if(!v)return 'no';if(v.webkitSetPresentationMode){v.webkitSetPresentationMode('picture-in-picture');return 'ok';}return 'no';})()") { [weak self] r, _ in
+        pw().evaluateJavaScript("(function(){var v=document.querySelector('video');if(!v)return 'no';if(v.webkitSetPresentationMode){v.webkitSetPresentationMode('picture-in-picture');return 'ok';}return 'no';})()") { [weak self] r, _ in
             if (r as? String) != "ok" { self?.toast("Mở một video rồi thử lại, hoặc bấm toàn màn hình → nút cửa sổ nổi") }
         }
     }
@@ -479,7 +541,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     }
 
     private func videoMenu() {
-        web.evaluateJavaScript("window.__vtaInfo?__vtaInfo():''") { [weak self] r, _ in
+        pw().evaluateJavaScript("window.__vtaInfo?__vtaInfo():''") { [weak self] r, _ in
             guard let self = self, let s = r as? String, let data = s.data(using: .utf8),
                   let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let id = o["id"] as? String, id.count == 11 else { self?.toast("Mở một video trước đã nhé"); return }
@@ -509,6 +571,8 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
             if !author.isEmpty { items.append(("🚫 Chặn kênh \(author)", { Store.shared.blockAdd("channels", author); self.pushCfg(false); self.toast("Đã chặn. Bỏ chặn trong Thư viện → Chặn") })) }
             items.append(("📤 Chia sẻ link sạch", { self.share("https://youtu.be/\(id)" + (t > 5 ? "?t=\(Int(t))" : "")) }))
             items.append(("📺 Chiếu lên tivi", { self.castToTv() }))
+            if self.mini == nil { items.append(("⌄ Thu nhỏ video, lướt tiếp", { self.minimize() })) }
+            items.append(("🔒 Khoá cảm ứng (cho con nít xem)", { self.setLock(true) }))
             items.append(("📚 Mở Thư viện", { self.openLibrary() }))
             self.sheet(String(title.prefix(60)), items)
         }
@@ -554,7 +618,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
 
     // ================================================================ chiếu lên tivi
     func castToTv() {
-        web.evaluateJavaScript("window.__vtaCastInfo?__vtaCastInfo():''") { [weak self] r, _ in
+        pw().evaluateJavaScript("window.__vtaCastInfo?__vtaCastInfo():''") { [weak self] r, _ in
             guard let self = self else { return }
             guard let s = r as? String, let data = s.data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: data)) as? [Any],
                   let id = a.first as? String, id.count == 11 else { self.toast("Mở một video rồi bấm chiếu nhé"); return }
@@ -606,6 +670,209 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         }
     }
 
+    // ================================================================ ô video nhỏ trong app
+    private func setupMiniBox() {
+        miniBox.clipsToBounds = true
+        miniBox.backgroundColor = .black
+        miniBox.layer.cornerRadius = 8
+        miniBox.layer.borderWidth = 1
+        miniBox.layer.borderColor = UIColor.gray.withAlphaComponent(0.5).cgColor
+        miniBox.isHidden = true
+        miniBox.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(expand)))
+        miniBox.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(miniPan(_:))))
+        let row = UIStackView()
+        row.axis = .horizontal; row.spacing = 6
+        row.tag = 77
+        for (t, sel) in [("⏯", #selector(miniToggle)), ("⧉", #selector(miniPip)), ("✕", #selector(closeMini))] {
+            let b = UIButton(type: .system)
+            b.setTitle(t, for: .normal)
+            b.setTitleColor(.white, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 16, weight: .bold)
+            b.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+            b.layer.cornerRadius = 16
+            b.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            b.addTarget(self, action: sel, for: .touchUpInside)
+            row.addArrangedSubview(b)
+        }
+        miniBox.addSubview(row)
+        view.addSubview(miniBox)
+    }
+
+    /// Thu nhỏ video đang xem xuống góc, quay lại trang trước để lướt tiếp.
+    func minimize() {
+        guard mini == nil, videoRect.width > 0, (web.url?.path ?? "") == "/watch" else { return }
+        if fakeFull { setFakeFull(false) }
+        let w = web!
+        var back = w.backForwardList.backItem?.url ?? MainVC.home
+        if back.path.hasPrefix("/watch") || back.path.hasPrefix("/shorts") { back = MainVC.home }
+        mini = w; miniRect = videoRect
+        w.removeFromSuperview()
+        w.isUserInteractionEnabled = false
+        miniBox.insertSubview(w, at: 0)
+        // trang thu nhỏ coi như ở nền: YouTube không được tự dừng video
+        w.evaluateJavaScript("window.__vtaBg&&__vtaBg(true,\(playing))", completionHandler: nil)
+        web = makeWeb()
+        view.insertSubview(web, at: 0)
+        web.load(URLRequest(url: back))
+        videoRect = .zero
+        let land = view.bounds.width > view.bounds.height
+        miniW = view.bounds.width * (land ? 0.35 : 0.55)
+        let h = miniW * miniRect.height / max(1, miniRect.width)
+        miniOrigin = CGPoint(x: view.bounds.width - miniW - 10, y: view.bounds.height - view.safeAreaInsets.bottom - h - 70)
+        miniBox.isHidden = false
+        fitMini()
+        placeButtons()
+    }
+
+    private func fitMini() {
+        guard let m = mini, miniRect.width > 0 else { return }
+        let h = miniW * miniRect.height / miniRect.width
+        miniOrigin.x = min(max(0, miniOrigin.x), view.bounds.width - miniW)
+        miniOrigin.y = min(max(view.safeAreaInsets.top, miniOrigin.y), view.bounds.height - h)
+        miniBox.frame = CGRect(origin: miniOrigin, size: CGSize(width: miniW, height: h))
+        let k = miniW / miniRect.width
+        // phóng riêng khung video của trang vào ô nhỏ (trang vẫn giữ nguyên kích thước nên YouTube không thấy gì thay đổi)
+        m.transform = .identity
+        m.layer.anchorPoint = .zero
+        m.layer.position = CGPoint(x: -miniRect.minX * k, y: -miniRect.minY * k)
+        m.transform = CGAffineTransform(scaleX: k, y: k)
+        if let row = miniBox.viewWithTag(77) {
+            row.frame = CGRect(x: miniW - 110, y: 6, width: 108, height: 32)
+            miniBox.bringSubviewToFront(row)
+        }
+    }
+
+    @objc private func expand() {
+        guard let m = mini else { return }
+        let old = web!
+        old.removeFromSuperview()
+        m.removeFromSuperview()
+        m.transform = .identity
+        m.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        m.isUserInteractionEnabled = true
+        web = m; mini = nil
+        videoRect = miniRect
+        view.insertSubview(web, at: 0)
+        miniBox.isHidden = true
+        view.setNeedsLayout()
+        m.evaluateJavaScript("window.__vtaBg&&__vtaBg(false,\(playing))", completionHandler: nil)
+    }
+
+    @objc func closeMini() {
+        guard let m = mini else { return }
+        m.evaluateJavaScript("window.__vtaPause&&__vtaPause()", completionHandler: nil)
+        m.removeFromSuperview()
+        miniBox.isHidden = true
+        mini = nil
+        playing = false
+        PlayerHub.target = web
+        updateNowPlaying()
+        placeButtons()
+    }
+
+    @objc private func miniToggle() { mini?.evaluateJavaScript("window.__vtaToggle&&__vtaToggle()", completionHandler: nil) }
+    @objc private func miniPip() { pipNow() }
+
+    private var panStart = CGPoint.zero
+    @objc private func miniPan(_ g: UIPanGestureRecognizer) {
+        if g.state == .began { panStart = miniOrigin }
+        let t = g.translation(in: view)
+        miniOrigin = CGPoint(x: panStart.x + t.x, y: panStart.y + t.y)
+        fitMini()
+    }
+
+    // ================================================================ xoay ngang = toàn màn hình
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self = self, self.mini == nil else { return }
+            let land = size.width > size.height
+            if land && self.on("rotate") && self.videoRect.width > 0 && (self.web.url?.path ?? "") == "/watch" { self.setFakeFull(true) }
+            else if !land && self.fakeFull { self.setFakeFull(false) }
+        }
+    }
+
+    private func setFakeFull(_ on: Bool) {
+        fakeFull = on
+        web.evaluateJavaScript("window.__vtaBig&&__vtaBig(\(on),false)", completionHandler: nil)
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        view.setNeedsLayout()
+        placeButtons()
+    }
+
+    // ================================================================ khoá cảm ứng
+    private func setLock(_ on: Bool) {
+        lockView?.removeFromSuperview(); lockView = nil
+        guard on else { toast("Đã mở khoá"); return }
+        let v = UIView(frame: view.bounds)
+        v.backgroundColor = UIColor.black.withAlphaComponent(0.01)     // nhận hết cú chạm, gần như trong suốt
+        let pill = PaddedLabel()
+        pill.text = "🔒 Giữ 2 giây để mở khoá"
+        pill.textColor = .white; pill.font = .systemFont(ofSize: 14)
+        pill.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+        pill.layer.cornerRadius = 16; pill.clipsToBounds = true
+        let sz = pill.sizeThatFits(CGSize(width: 300, height: 60))
+        pill.frame = CGRect(x: view.bounds.width - sz.width - 12, y: view.safeAreaInsets.top + 40, width: sz.width, height: sz.height)
+        pill.autoresizingMask = [.flexibleLeftMargin]
+        pill.isUserInteractionEnabled = true
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(unlockHold(_:)))
+        hold.minimumPressDuration = 2
+        pill.addGestureRecognizer(hold)
+        v.addSubview(pill)
+        view.addSubview(v)
+        lockView = v
+        toast("Đã khoá cảm ứng. Giữ nút 🔒 2 giây để mở")
+    }
+
+    @objc private func unlockHold(_ g: UILongPressGestureRecognizer) { if g.state == .began { setLock(false) } }
+
+    // ================================================================ giao diện sáng / tối
+    private func themeMenu() {
+        sheet("Giao diện", ["Theo máy", "Sáng", "Tối"].enumerated().map { (i, n) in
+            (n, { self.d.set(i, forKey: "theme"); self.applyTheme(reload: true) })
+        })
+    }
+
+    private func applyTheme(reload: Bool) {
+        let mode = d.integer(forKey: "theme")
+        let style: UIUserInterfaceStyle = mode == 1 ? .light : mode == 2 ? .dark : .unspecified
+        (view.window ?? UIApplication.shared.windows.first)?.overrideUserInterfaceStyle = style
+        overrideUserInterfaceStyle = style
+        // báo cho YouTube biết (cookie PREF f6) rồi tải lại trang
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        store.getAllCookies { cs in
+            let pref = cs.first { $0.name == "PREF" && $0.domain.contains("youtube.com") }?.value ?? ""
+            var parts = pref.split(separator: "&").map(String.init).filter { !$0.isEmpty && !$0.hasPrefix("f6=") }
+            if mode == 1 { parts.append("f6=80000") } else if mode == 2 { parts.append("f6=400") }
+            if parts.isEmpty && pref.isEmpty { if reload { self.web.reload() }; return }
+            let props: [HTTPCookiePropertyKey: Any] = [.domain: ".youtube.com", .path: "/", .name: "PREF",
+                .value: parts.joined(separator: "&"), .secure: "TRUE", .expires: Date().addingTimeInterval(63_072_000)]
+            guard let c = HTTPCookie(properties: props) else { return }
+            store.setCookie(c) { if reload { self.web.reload() } }
+        }
+    }
+
+    // ================================================================ nhật ký lỗi
+    private func copyLog() {
+        pw().evaluateJavaScript("window.__vtaDump?__vtaDump():'(trống)'") { [weak self] r, _ in
+            let dev = UIDevice.current
+            let head = "HuskyTube iPhone \(MainVC.version) | \(dev.systemName) \(dev.systemVersion) | \(dev.model)"
+            UIPasteboard.general.string = head + "\n---\n" + ((r as? String) ?? "")
+            self?.toast("Đã chép nhật ký, dán vào tin nhắn để gửi")
+        }
+    }
+
+    // ================================================================ trình duyệt AK
+    func openAK(_ url: String? = nil) {
+        let a = akVC ?? AKVC()
+        if let u = url { if a.isViewLoaded { a.go(u) } else { a.startURL = u } }
+        akVC = a
+        a.modalPresentationStyle = .fullScreen
+        if a.presentingViewController == nil { top().present(a, animated: true) }
+    }
+
     // ================================================================ thư viện
     func openLibrary() {
         let lib = LibraryVC()
@@ -616,19 +883,21 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
 
     // ================================================================ thông báo nhỏ
     private var toastView: UILabel?
-    func toast(_ t: String) {
+    func toast(_ t: String) { toast(t, on: (akVC?.presentingViewController != nil ? akVC?.view : nil) ?? view) }
+
+    func toast(_ t: String, on host: UIView) {
         toastView?.removeFromSuperview()
         let l = PaddedLabel()
         l.text = t; l.numberOfLines = 3; l.textAlignment = .center
         l.font = .systemFont(ofSize: 14); l.textColor = .white
         l.backgroundColor = UIColor.black.withAlphaComponent(0.8)
         l.layer.cornerRadius = 16; l.clipsToBounds = true
-        let maxW = view.bounds.width - 48
+        let maxW = host.bounds.width - 48
         let sz = l.sizeThatFits(CGSize(width: maxW, height: 200))
         let w = min(maxW, sz.width), h = sz.height
-        l.frame = CGRect(x: (view.bounds.width - w) / 2, y: view.bounds.height - view.safeAreaInsets.bottom - h - 90, width: w, height: h)
+        l.frame = CGRect(x: (host.bounds.width - w) / 2, y: host.bounds.height - host.safeAreaInsets.bottom - h - 90, width: w, height: h)
         l.alpha = 0
-        view.addSubview(l); toastView = l
+        host.addSubview(l); toastView = l
         UIView.animate(withDuration: 0.2) { l.alpha = 1 }
         UIView.animate(withDuration: 0.3, delay: 2.2, options: []) { l.alpha = 0 } completion: { _ in l.removeFromSuperview() }
     }
