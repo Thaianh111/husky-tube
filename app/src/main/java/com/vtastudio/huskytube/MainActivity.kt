@@ -15,6 +15,9 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -39,14 +42,16 @@ import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.7 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v1.8 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
- * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK.
+ * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK, chiếu lên tivi, tự giảm chất lượng khi mạng yếu.
  */
 class MainActivity : Activity() {
 
@@ -62,6 +67,7 @@ class MainActivity : Activity() {
     private var stopped = false
     private val events = ArrayDeque<String>()
     private lateinit var minBtn: TextView          // nút ⌄ thu nhỏ trên góc video
+    private lateinit var castBtn: TextView         // nút chiếu lên tivi cạnh nút ⌄
     private lateinit var chip: TextView            // nút AK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
     private lateinit var prefs: SharedPreferences
@@ -80,16 +86,26 @@ class MainActivity : Activity() {
     private var sleepAt = 0L
     private val sleepRun = Runnable { sleepNow() }
 
+    // ----- mạng: "ok" / "weak" / "bad" — để chọn chất lượng video và ảnh xem trước
+    @Volatile private var net = "ok"
+    @Volatile private var stallWeak = false        // trang báo video bị khựng nhiều lần
+    @Volatile private var lightThumbs = false      // đang dùng ảnh xem trước nhẹ
+    private var netCb: ConnectivityManager.NetworkCallback? = null
+
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.7"
+        const val VERSION = "1.8"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
             "google-analytics.com", "imasdk.googleapis.com", "adservice.google.com",
             "googletagservices.com", "googletagmanager.com"
         )
-        private val BLOCK_PATHS = listOf("/pagead/", "/api/stats/ads", "/ptracking", "/get_midroll_", "/youtubei/v1/log_event")
+        private val BLOCK_PATHS = listOf("/pagead/", "/api/stats/ads", "/ptracking", "/get_midroll_", "/youtubei/v1/log_event",
+            "/api/stats/qoe", "/api/stats/delayplay", "/csi_204")
+        // ảnh xem trước lớn → đổi sang ảnh 320x180 (~10KB thay vì 40–100KB) khi mạng yếu
+        private val BIG_THUMB = Regex("^/vi(?:_webp)?/([\\w-]{11})/(?:hq720|hqdefault|sddefault|maxresdefault|hq720_\\d+)\\.(?:jpg|webp)")
+        private val VID = Regex("^[\\w-]{11}$")
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
@@ -142,6 +158,18 @@ class MainActivity : Activity() {
         }
         root.addView(minBtn, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.START))
 
+        castBtn = TextView(this).apply {
+            text = "📺"
+            contentDescription = "Chiếu lên tivi"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x88000000.toInt()) }
+            visibility = View.GONE
+            setOnClickListener { castToTv() }
+        }
+        root.addView(castBtn, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.START))
+
         gestures = GestureHelper(this, root, { gestureZone() },
             { pw().evaluateJavascript("__vtaSeek($it)", null) },
             { fullView == null && !fakeFull && mini == null },
@@ -154,6 +182,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+
+        watchNet()
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState)
         else web.loadUrl(urlFrom(intent) ?: HOME)
@@ -185,8 +215,11 @@ class MainActivity : Activity() {
                 val host = req.url.host ?: return null
                 val path = req.url.path ?: ""
                 val blocked = BLOCK_HOSTS.any { host == it || host.endsWith(".$it") } ||
-                    (host.contains("youtube.com") && BLOCK_PATHS.any { path.contains(it) })
-                return if (blocked) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
+                    (host.contains("youtube.com") && BLOCK_PATHS.any { path.contains(it) }) ||
+                    (host == "play.google.com" && path.startsWith("/log"))
+                if (blocked) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                if (lightThumbs && host == "i.ytimg.com") BIG_THUMB.find(path)?.let { m -> smallThumb(m.groupValues[1])?.let { return it } }
+                return null
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
@@ -218,6 +251,7 @@ class MainActivity : Activity() {
                 miniBox.visibility = View.GONE
                 chip.visibility = View.GONE
                 minBtn.visibility = View.GONE
+                castBtn.visibility = View.GONE
                 requestedOrientation = if (videoH > videoW) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 hideBars(true)
@@ -372,7 +406,7 @@ class MainActivity : Activity() {
     }
 
     private fun raise() {
-        miniBox.bringToFront(); chip.bringToFront(); minBtn.bringToFront(); gestures.bringToFront()
+        miniBox.bringToFront(); chip.bringToFront(); minBtn.bringToFront(); castBtn.bringToFront(); gestures.bringToFront()
     }
 
     private fun setBg(w: WebView, on: Boolean) =
@@ -475,6 +509,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        netCb?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
         if (isFinishing) stopService(Intent(this, PlaybackService::class.java))
         mini?.destroy()
         (web.parent as? ViewGroup)?.removeView(web)
@@ -530,7 +565,11 @@ class MainActivity : Activity() {
     private fun updateMinBtn() {
         val show = hasVideo() && mini == null && fullView == null && !fakeFull && !inPip && (web.url ?: "").contains("/watch")
         minBtn.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) { minBtn.x = (videoRect.left + dp(8)).toFloat(); minBtn.y = (videoRect.top + dp(8)).toFloat() }
+        castBtn.visibility = minBtn.visibility
+        if (show) {
+            minBtn.x = (videoRect.left + dp(8)).toFloat(); minBtn.y = (videoRect.top + dp(8)).toFloat()
+            castBtn.x = (videoRect.left + dp(52)).toFloat(); castBtn.y = minBtn.y
+        }
     }
 
     private fun updatePip() {
@@ -613,39 +652,182 @@ class MainActivity : Activity() {
     fun openMenu() {
         val left = if (sleepAt > System.currentTimeMillis())
             "còn ${((sleepAt - System.currentTimeMillis()) / 60000) + 1} phút" else "Tắt"
-        val items = arrayOf(
-            "🌐  Mở AK (trình duyệt xem phim)",
-            "🌗  Giao diện: ${ThemeUtil.label(this)}",
-            "🪟  Cửa sổ nổi ngay",
-            "⏰  Hẹn giờ tắt nhạc: $left",
-            "⏭  Bỏ qua đoạn tài trợ trong video: ${sw("sponsor")}",
-            "🏠  Tự cửa sổ nổi khi về màn hình chính: ${sw("pip")}",
-            "👆  Vuốt sáng / âm lượng / tua khi toàn màn hình: ${sw("gesture")}",
-            "📱  Xoay ngang là toàn màn hình: ${sw("rotate")}",
-            "🔄  Tải lại trang",
-            "🐺  Về HuskyTube",
-            "🐞  Sao chép nhật ký lỗi"
+        fun item(t: String, f: () -> Unit) = Pair(t, f)
+        val items = listOf(
+            item("📺  Chiếu lên tivi (cùng Wi-Fi)") { castToTv() },
+            item("🌐  Mở AK (trình duyệt xem phim)") { openWeb() },
+            item("🎞  Chất lượng video: ${qualityName()}") { qualityMenu() },
+            item("⏩  Tốc độ phát mặc định: ${speedName(prefs.getFloat("speed", 1f))}") { speedMenu() },
+            item("🌗  Giao diện: ${ThemeUtil.label(this)}") { ThemeUtil.pick(this) },
+            item("🪟  Cửa sổ nổi ngay") { if (!enterPip()) toast("Mở một video trước đã nhé") },
+            item("⏰  Hẹn giờ tắt nhạc: $left") { sleepMenu() },
+            item("⏭  Bỏ qua đoạn tài trợ trong video: ${sw("sponsor")}") { flip("sponsor") },
+            item("👎  Hiện số lượt không thích: ${sw("dislike")}") { flip("dislike") },
+            item("🚫  Ẩn Shorts: ${sw("noshorts", false)}") { flip("noshorts", false) },
+            item("🏠  Tự cửa sổ nổi khi về màn hình chính: ${sw("pip")}") { flip("pip"); updatePip() },
+            item("👆  Vuốt sáng / âm lượng / tua khi toàn màn hình: ${sw("gesture")}") { flip("gesture") },
+            item("📱  Xoay ngang là toàn màn hình: ${sw("rotate")}") { flip("rotate") },
+            item("🔄  Tải lại trang") { web.reload() },
+            item("🐺  Về HuskyTube") {
+                AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("HuskyTube bản $VERSION")
+                    .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, chiếu lên tivi, " +
+                        "tự giảm chất lượng khi mạng yếu, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
+                    .setPositiveButton("OK", null).show()
+            },
+            item("🐞  Sao chép nhật ký lỗi") { copyLog() }
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("HuskyTube")
-            .setItems(items) { _, w ->
-                when (w) {
-                    0 -> openWeb()
-                    1 -> ThemeUtil.pick(this)
-                    2 -> if (!enterPip()) toast("Mở một video trước đã nhé")
-                    3 -> sleepMenu()
-                    4 -> flip("sponsor")
-                    5 -> { flip("pip"); updatePip() }
-                    6 -> flip("gesture")
-                    7 -> flip("rotate")
-                    8 -> web.reload()
-                    9 -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("HuskyTube bản $VERSION")
-                        .setMessage("Xem YouTube không quảng cáo, tắt màn hình vẫn nghe, thu nhỏ video, cửa sổ nổi, kèm trình duyệt xem phim AK.\n\n© VTA Studio — Võ Thái Anh")
-                        .setPositiveButton("OK", null).show()
-                    10 -> copyLog()
-                }
+            .setItems(items.map { it.first }.toTypedArray()) { _, w -> items[w].second() }
+            .show()
+    }
+
+    // ===================================================================== chất lượng & tốc độ
+
+    private val qKeys = arrayOf("auto", "saver", "360", "480", "720", "1080", "max")
+    private val qNames = arrayOf("Tự động theo mạng", "Tiết kiệm dữ liệu (240p)", "360p", "480p", "720p", "1080p", "Cao nhất có thể")
+
+    private fun qualityName() = qNames[qKeys.indexOf(prefs.getString("q", "auto")).coerceAtLeast(0)]
+
+    private fun qualityMenu() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Chất lượng video mặc định")
+            .setItems(qNames) { _, w ->
+                prefs.edit().putString("q", qKeys[w]).apply()
+                updateThumbs(); pushCfg(true)
+                toast(if (w == 0) "Mạng yếu sẽ tự hạ chất lượng cho đỡ giật" else "Đã chọn ${qNames[w]}")
             }.show()
+    }
+
+    private val speeds = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+    private fun speedName(f: Float) = (if (f == f.toInt().toFloat()) f.toInt().toString() else f.toString()) + "x"
+
+    private fun speedMenu() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Tốc độ phát mặc định")
+            .setItems(speeds.map { speedName(it) }.toTypedArray()) { _, w ->
+                prefs.edit().putFloat("speed", speeds[w]).apply()
+                pushCfg(true)
+                toast("Video sẽ phát ${speedName(speeds[w])}")
+            }.show()
+    }
+
+    /** Báo trang đọc lại cài đặt; [now] = áp dụng luôn cho video đang xem. */
+    private fun pushCfg(now: Boolean) {
+        val js = "window.__vtaCfg&&__vtaCfg($now)"
+        web.evaluateJavascript(js, null)
+        mini?.evaluateJavascript(js, null)
+    }
+
+    // ===================================================================== mạng yếu
+
+    private fun rate(c: NetworkCapabilities?): String {
+        val k = c?.linkDownstreamBandwidthKbps ?: 0
+        return when {
+            k in 1..1500 -> "bad"
+            k in 1..4000 -> "weak"
+            else -> "ok"
+        }
+    }
+
+    private fun watchNet() {
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            net = rate(cm.getNetworkCapabilities(cm.activeNetwork))
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(n: Network, c: NetworkCapabilities) { net = rate(c); updateThumbs() }
+                override fun onLost(n: Network) { net = "ok"; updateThumbs() }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            netCb = cb
+        } catch (_: Exception) {}
+        updateThumbs()
+    }
+
+    private fun netNow() = if (net == "ok" && stallWeak) "weak" else net
+
+    private fun updateThumbs() {
+        val q = prefs.getString("q", "auto")
+        lightThumbs = q == "saver" || (q == "auto" && netNow() != "ok")
+    }
+
+    /** Tải ảnh xem trước cỡ nhỏ thay cho ảnh lớn (chạy ở luồng mạng của WebView). */
+    private fun smallThumb(id: String): WebResourceResponse? = try {
+        val c = URL("https://i.ytimg.com/vi/$id/mqdefault.jpg").openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000
+        if (c.responseCode == 200) WebResourceResponse("image/jpeg", null, 200, "OK",
+            mapOf("Cache-Control" to "public, max-age=86400", "Access-Control-Allow-Origin" to "*"), c.inputStream)
+        else { c.disconnect(); null }
+    } catch (_: Exception) { null }
+
+    // ===================================================================== chiếu lên tivi
+
+    private fun onWifi(): Boolean = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val c = cm.getNetworkCapabilities(cm.activeNetwork)
+        c != null && (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+    } catch (_: Exception) { true }
+
+    fun castToTv() {
+        pw().evaluateJavascript("window.__vtaCastInfo?__vtaCastInfo():''") { r ->
+            val js = try { org.json.JSONArray("[$r]").optString(0) } catch (_: Exception) { "" }
+            val a = try { org.json.JSONArray(js) } catch (_: Exception) { null }
+            val id = a?.optString(0) ?: ""
+            val t = a?.optInt(1) ?: 0
+            if (!VID.matches(id)) { toast("Mở một video rồi bấm chiếu nhé"); return@evaluateJavascript }
+            if (!onWifi()) { toast("Điện thoại phải bắt cùng Wi-Fi với tivi"); return@evaluateJavascript }
+            findTv(id, t)
+        }
+    }
+
+    private fun findTv(id: String, t: Int) {
+        var cancelled = false
+        val wait = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Chiếu lên tivi")
+            .setMessage("Đang tìm tivi cùng Wi-Fi…")
+            .setNegativeButton("Huỷ") { _, _ -> cancelled = true }
+            .setOnCancelListener { cancelled = true }
+            .show()
+        Thread {
+            val found = CastTv.discover(this).toMutableList()
+            val lastName = prefs.getString("tvName", null)
+            val lastApp = prefs.getString("tvApp", null)
+            if (lastName != null && lastApp != null && found.none { it.appUrl == lastApp })
+                found.add(CastTv.Tv("$lastName (lần trước)", lastApp))
+            main.post {
+                if (cancelled || isFinishing || isDestroyed) return@post
+                try { wait.dismiss() } catch (_: Exception) {}
+                if (found.isEmpty()) {
+                    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("Không thấy tivi nào")
+                        .setMessage("Kiểm tra giúp anh:\n• Tivi đang bật và có app YouTube\n• Tivi và điện thoại cùng một Wi-Fi\n" +
+                            "• Một số tivi phải bật \"Kết nối với điện thoại\" trong cài đặt YouTube của tivi\n• Wi-Fi khách / Wi-Fi quán thường chặn việc này")
+                        .setPositiveButton("Tìm lại") { _, _ -> findTv(id, t) }
+                        .setNegativeButton("Đóng", null).show()
+                } else {
+                    AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("Chọn tivi")
+                        .setItems(found.map { "📺  " + it.name }.toTypedArray()) { _, w -> sendToTv(found[w], id, t) }
+                        .setNegativeButton("Huỷ", null).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun sendToTv(tv: CastTv.Tv, id: String, t: Int) {
+        toast("Đang mở trên ${tv.name}…")
+        Thread {
+            val code = CastTv.play(tv, id, t)
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (code in 200..299) {
+                    prefs.edit().putString("tvName", tv.name.removeSuffix(" (lần trước)")).putString("tvApp", tv.appUrl).apply()
+                    pw().evaluateJavascript("window.__vtaPause&&__vtaPause()", null)
+                    toast("Đã chiếu lên ${tv.name}")
+                } else toast("Tivi không nhận (mã $code). Mở app YouTube trên tivi rồi thử lại")
+            }
+        }.start()
     }
 
     /** Nhật ký phát/dừng, để dán gửi khi báo lỗi. Không có tên hay mã video. */
@@ -661,9 +843,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun flip(key: String) {
-        val v = !prefs.getBoolean(key, true)
+    private fun flip(key: String, def: Boolean = true) {
+        val v = !prefs.getBoolean(key, def)
         prefs.edit().putBoolean(key, v).apply()
+        pushCfg(false)
         toast(if (v) "Đã bật" else "Đã tắt")
     }
 
@@ -751,7 +934,36 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun cfg(): String = "{\"sponsor\":${prefs.getBoolean("sponsor", true)}}"
+        fun cfg(): String = org.json.JSONObject()
+            .put("sponsor", prefs.getBoolean("sponsor", true))
+            .put("quality", prefs.getString("q", "auto"))
+            .put("speed", prefs.getFloat("speed", 1f).toDouble())
+            .put("net", netNow())
+            .put("dislike", prefs.getBoolean("dislike", true))
+            .put("noshorts", prefs.getBoolean("noshorts", false))
+            .toString()
+
+        /** Trang báo video bị khựng nhiều lần → coi như mạng yếu (ảnh xem trước nhẹ). */
+        @JavascriptInterface
+        fun setWeak(weak: Boolean) { stallWeak = weak; updateThumbs() }
+
+        /** Lấy số lượt không thích (Return YouTube Dislike, số ước tính). */
+        @JavascriptInterface
+        fun fetchDislike(id: String) {
+            if (!VID.matches(id)) return
+            Thread {
+                val n = try {
+                    val c = URL("https://returnyoutubedislikeapi.com/votes?videoId=$id").openConnection() as HttpURLConnection
+                    c.connectTimeout = 6000; c.readTimeout = 6000
+                    val txt = c.inputStream.bufferedReader().use { it.readText() }
+                    org.json.JSONObject(txt).optLong("dislikes", -1)
+                } catch (_: Exception) { -1L }
+                if (n >= 0) main.post { owner.evaluateJavascript("window.__vtaDislike&&__vtaDislike('$id',$n)", null) }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun castTv() { main.post { this@MainActivity.castToTv() } }
 
         @JavascriptInterface
         fun openMenu() { main.post { this@MainActivity.openMenu() } }

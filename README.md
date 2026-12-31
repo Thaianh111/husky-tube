@@ -1,4 +1,4 @@
-# HuskyTube — bản 1.7
+# HuskyTube — bản 1.8
 App Android xem YouTube không quảng cáo, tắt màn hình vẫn nghe. Android 7 trở lên.
 © VTA Studio — Võ Thái Anh
 
@@ -37,3 +37,11 @@ Trình duyệt xem phim nằm trong HuskyTube: nút bánh răng → "Trình duy�
 ## Bản 1.7
 - Ô nhỏ và cửa sổ nổi không làm video dừng nữa; tắt màn hình lúc có cửa sổ nổi vẫn nghe.
 - Bánh răng → "Sao chép nhật ký lỗi" để gửi khi báo lỗi.
+
+## Bản 1.8
+- Chiếu lên tivi cùng Wi-Fi: nút 📺 cạnh nút ⌄ trên video (hoặc bánh răng → "Chiếu lên tivi"). Tivi mở đúng video, đúng giây đang xem bằng app YouTube của tivi. Nhớ tivi lần trước.
+- Chất lượng video mặc định: Tự động theo mạng / Tiết kiệm 240p / 360p–1080p / Cao nhất.
+- Mạng yếu: tự hạ chất lượng khi mạng chậm hoặc video khựng 3 lần, ảnh xem trước nhẹ hơn, chặn thêm request thống kê.
+- Tốc độ phát mặc định, tới 3x (app gốc chỉ tới 2x).
+- Hiện số lượt không thích (Return YouTube Dislike, số ước tính).
+- Ẩn Shorts (bật trong bánh răng).

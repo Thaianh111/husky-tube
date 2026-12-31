@@ -1,4 +1,4 @@
-// HuskyTube v1.7 — VTA Studio (Võ Thái Anh)
+// HuskyTube v1.8 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo, giữ phát khi tắt màn hình,
 // dọn giao diện cho giống app gốc, bỏ qua đoạn tài trợ, báo vị trí video cho cử chỉ vuốt.
 (function () {
@@ -37,8 +37,9 @@
   });
 
   function cfg() {
-    try { return JSON.parse(VTA.cfg()); } catch (e) { return { sponsor: true }; }
+    try { return JSON.parse(VTA.cfg()); } catch (e) { return { sponsor: true, quality: 'auto', speed: 1, net: 'ok', dislike: true, noshorts: false }; }
   }
+  var C = cfg();
 
   // ---------- 1) Luôn "đang hiển thị" → tắt màn hình không bị dừng ----------
   try {
@@ -109,6 +110,14 @@
     'html[data-vta-big] .html5-video-player,html[data-vta-big] .html5-video-container{width:100vw!important;height:100vh!important}' +
     'html[data-vta-big] video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:contain!important}' +
     'html[data-vta-big] ytm-mobile-topbar-renderer,html[data-vta-big] header,html[data-vta-big] ytm-pivot-bar-renderer{display:none!important}' +
+    // ẩn Shorts (bật trong bánh răng)
+    'html[data-vta-noshorts] ytm-reel-shelf-renderer,html[data-vta-noshorts] ytm-shorts-lockup-view-model,' +
+    'html[data-vta-noshorts] ytm-rich-section-renderer:has(ytm-reel-shelf-renderer),' +
+    'html[data-vta-noshorts] ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model),' +
+    'html[data-vta-noshorts] grid-shelf-view-model:has(ytm-shorts-lockup-view-model),' +
+    'html[data-vta-noshorts] ytm-pivot-bar-item-renderer:has(.pivot-shorts)' +
+    '{display:none!important}' +
+    '.vta-dl{margin-left:6px;font-weight:500}' +
     'html[data-vta-pip] .player-controls-content,html[data-vta-pip] .ytp-unmute,html[data-vta-pip] .player-controls-background{display:none!important}';
   (function addCss() {
     var h = document.head || document.documentElement;
@@ -194,6 +203,103 @@
       .catch(function () {});
   }
 
+  // ---------- 5b) Chất lượng video, tốc độ, mạng yếu ----------
+  var QR = ['tiny', 'small', 'medium', 'large', 'hd720', 'hd1080', 'hd1440', 'hd2160', 'highres'];
+  var QN = { tiny: '144p', small: '240p', medium: '360p', large: '480p', hd720: '720p', hd1080: '1080p', hd1440: '1440p', hd2160: '4K', highres: '8K' };
+  var QMAP = { saver: 'small', '360': 'medium', '480': 'large', '720': 'hd720', '1080': 'hd1080', max: 'highres' };
+  var qVid = '', qDone = false, qTries = 0, spDone = false, stalls = [], netCap = null;
+  try {
+    var nc = JSON.parse(localStorage.getItem('vtaNetCap') || 'null');
+    if (nc && Date.now() - nc.at < 30 * 60000 && QR.indexOf(nc.q) >= 0) netCap = nc.q;
+  } catch (e) {}
+  if (netCap) try { VTA.setWeak(true); } catch (e) {}
+  function lower(a, b) { if (!a) return b; if (!b) return a; return QR.indexOf(a) <= QR.indexOf(b) ? a : b; }
+  // Mức muốn dùng; null = để YouTube tự chọn
+  function targetQ() {
+    if (C.quality && C.quality !== 'auto') return QMAP[C.quality] || null;
+    var base = C.net === 'bad' ? 'small' : C.net === 'weak' ? 'medium' : null;
+    return lower(base, netCap);
+  }
+  function player() { return document.getElementById('movie_player') || document.querySelector('.html5-video-player'); }
+  function applyQ() {
+    var p = player();
+    if (!p || !p.getAvailableQualityLevels) return false;
+    var av = p.getAvailableQualityLevels();
+    if (!av || !av.length) return false;
+    var t = targetQ();
+    if (!t) return true;
+    var rank = QR.indexOf(t), pick = null, low = null;
+    for (var i = 0; i < av.length; i++) {
+      var r = QR.indexOf(av[i]);
+      if (r < 0) continue;
+      low = av[i];
+      if (!pick && r <= rank) pick = av[i];
+    }
+    pick = pick || low;
+    if (!pick) return true;
+    try { p.setPlaybackQualityRange(pick, pick); } catch (e) {}
+    try { if (p.setPlaybackQuality) p.setPlaybackQuality(pick); } catch (e) {}
+    note('chất lượng ' + pick);
+    return true;
+  }
+  function tickQuality() {
+    var id = videoId();
+    if (id !== qVid) { qVid = id; qDone = false; qTries = 0; spDone = false; stalls = []; C = cfg(); }
+    if (!id) return;
+    if (!qDone && qTries++ < 60) qDone = applyQ();
+    var v = document.querySelector('video');
+    if (v && !spDone && !v.paused && v.readyState > 1 && !document.querySelector('.ad-showing')) {
+      spDone = true;
+      if (C.speed && C.speed !== 1) v.playbackRate = C.speed;
+    }
+  }
+  // Video khựng (đang xem mà phải chờ tải) 3 lần trong 45 giây → hạ một bậc
+  document.addEventListener('waiting', function (e) {
+    var v = e.target;
+    if (!v || v.tagName !== 'VIDEO' || v.seeking || v.currentTime < 2 || document.querySelector('.ad-showing')) return;
+    if (C.quality && C.quality !== 'auto') return;
+    var now = Date.now();
+    stalls.push(now);
+    stalls = stalls.filter(function (t) { return now - t < 45000; });
+    if (stalls.length < 3) return;
+    stalls = [];
+    var p = player(), cur = p && p.getPlaybackQuality ? p.getPlaybackQuality() : '';
+    var r = QR.indexOf(cur);
+    if (r <= 1) return; // đã 240p trở xuống rồi
+    var next = QR[r - 1];
+    if (r >= 4) next = r >= 5 ? 'hd720' : 'large';
+    netCap = lower(netCap, next);
+    try { localStorage.setItem('vtaNetCap', JSON.stringify({ q: netCap, at: now })); } catch (x) {}
+    try { VTA.setWeak(true); } catch (x) {}
+    applyQ();
+    try { VTA.toast('Mạng yếu, đã hạ xuống ' + (QN[netCap] || netCap) + ' cho đỡ giật'); } catch (x) {}
+  }, true);
+
+  // ---------- 5c) Số lượt không thích (Return YouTube Dislike) + ẩn Shorts ----------
+  var dlFor = '', dlN = null;
+  function fmt(n) {
+    if (n < 1000) return String(n);
+    if (n < 1e6) return (n / 1000).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, '').replace('.', ',') + ' N';
+    return (n / 1e6).toFixed(1).replace(/\.0$/, '').replace('.', ',') + ' Tr';
+  }
+  function tickDislike() {
+    document.documentElement.toggleAttribute('data-vta-noshorts', !!C.noshorts);
+    var id = location.pathname === '/watch' ? videoId() : '';
+    if (!id || !C.dislike) return;
+    if (dlFor !== id) { dlFor = id; dlN = null; try { VTA.fetchDislike(id); } catch (e) {} }
+    if (dlN === null) return;
+    var b = document.querySelector('dislike-button-view-model button,' +
+      'ytm-slim-video-action-bar-renderer button[aria-label*="islike" i],' +
+      'ytm-slim-video-action-bar-renderer button[aria-label*="không thích" i]');
+    if (!b) return;
+    var sp = b.querySelector('.vta-dl');
+    if (sp && sp.getAttribute('data-id') === id) return;
+    if (!sp) { sp = document.createElement('span'); sp.className = 'vta-dl'; b.appendChild(sp); }
+    sp.setAttribute('data-id', id);
+    sp.textContent = fmt(dlN);
+  }
+  window.__vtaDislike = function (id, n) { if (id === dlFor) dlN = n; };
+
   // ---------- 6) Vòng lặp chính ----------
   var mutedByUs = false, lastRect = '';
   window.__lastPlay = null; window.__lastTitle = '';
@@ -206,7 +312,7 @@
       v.playbackRate = 16;
     } else if (v && mutedByUs) {
       v.muted = false; mutedByUs = false;
-      if (v.playbackRate > 4) v.playbackRate = 1;
+      if (v.playbackRate > 4) v.playbackRate = C.speed || 1;
     }
     document.querySelectorAll(
       '.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button'
@@ -253,8 +359,12 @@
     }
   }
   // Mỗi phần chạy riêng: một phần lỗi không làm chết phần báo vị trí video (thu nhỏ, cửa sổ nổi cần nó).
+  // Phần nhẹ chạy mỗi 0,3 giây; phần dò giao diện chạy mỗi 0,9 giây cho đỡ tốn máy.
+  var tickN = 0;
   setInterval(function () {
-    [tickReport, tickAds, tidyUi, tickSponsor].forEach(function (f) {
+    var list = (tickN++ % 3 === 0) ? [tickReport, tickAds, tidyUi, tickSponsor, tickQuality, tickDislike]
+      : [tickReport, tickAds, tickQuality];
+    list.forEach(function (f) {
       try { f(); } catch (e) { console.warn('VTA ' + f.name + ': ' + e); }
     });
   }, 300);
@@ -282,6 +392,19 @@
         if (bg && want && v && v.paused && !v.ended) { note('tự phát lại'); play(v); }
       }, ms);
     });
+  };
+  // App báo cài đặt vừa đổi; now = áp dụng luôn cho video đang xem
+  window.__vtaCfg = function (now) {
+    C = cfg();
+    if (now) {
+      qDone = applyQ();
+      var v = document.querySelector('video');
+      if (v) v.playbackRate = C.speed || 1;
+    }
+  };
+  window.__vtaCastInfo = function () {
+    var v = document.querySelector('video');
+    return JSON.stringify([videoId(), v ? Math.floor(v.currentTime) : 0]);
   };
   window.__vtaDump = function () { return log.join('\n'); };
 })();
