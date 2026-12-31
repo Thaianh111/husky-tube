@@ -6,7 +6,7 @@ import Network
 /// HuskyTube iPhone — VTA Studio (Võ Thái Anh).
 /// Trang m.youtube.com trong WKWebView + cùng đoạn script chặn quảng cáo / tính năng của bản Android.
 final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
-    static let version = "1.1"
+    static let version = "1.2"
     static let home = URL(string: "https://m.youtube.com/")!
 
     private var web: WKWebView!
@@ -40,6 +40,8 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     private var lockView: UIView?
     private var akVC: AKVC?
     private static var gKey = 0
+    private var hand: [String: Any]?               // video đang phát, lấy sẵn lúc sắp ra nền
+    private var handAt = Date.distantPast
     private func pw() -> WKWebView { mini ?? web }    // trang đang phát nhạc
 
     // ================================================================ khởi tạo
@@ -100,6 +102,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         cfg.allowsPictureInPictureMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.applicationNameForUserAgent = "Version/16.0 Mobile/15E148 Safari/604.1"
+        cfg.setURLSchemeHandler(HLSCap.shared, forURLScheme: "vtahls")    // lọc chất lượng video
         let uc = cfg.userContentController
         uc.addUserScript(WKUserScript(source: Shims.vta, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         uc.addUserScript(WKUserScript(source: injectJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -172,7 +175,7 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         case "onState":
             // đang có ô nhỏ mà mở video khác ở trang chính → tắt ô nhỏ
             if flag(0), mini != nil, src === web, (web.url?.path ?? "").hasPrefix("/watch") || (web.url?.path ?? "").hasPrefix("/shorts") { closeMini() }
-            guard src === pw() else { return }
+            guard src === pw(), !BgPlayer.shared.active else { return }   // đang phát bằng trình phát iOS thì bỏ qua
             playing = flag(0); nowTitle = str(1)
             if playing { PlayerHub.target = pw() }
             updateNowPlaying()
@@ -333,6 +336,12 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
     // ================================================================ nền / màn hình khoá
     @objc private func willResign() {
         if let a = akVC, a.presentingViewController != nil { a.appWillResign(); return }
+        // lấy sẵn video đang phát (link HLS + giây đang xem) để lỡ ra nền thì chuyển qua trình phát iOS
+        pw().evaluateJavaScript("window.__vtaHand?__vtaHand():''") { [weak self] r, _ in
+            guard let s = r as? String, let data = s.data(using: .utf8),
+                  let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+            self?.hand = o; self?.handAt = Date()
+        }
         // về màn hình chính lúc đang xem → thử bật cửa sổ nổi
         if playing && (d.object(forKey: "pip") == nil || d.bool(forKey: "pip")) && videoRect.width > 0 {
             js("(function(){var v=document.querySelector('video');if(v&&v.webkitSupportsPresentationMode&&v.webkitSupportsPresentationMode('picture-in-picture'))v.webkitSetPresentationMode('picture-in-picture');})()")
@@ -343,12 +352,42 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         isBg = true
         lu?.stop()
         Store.shared.flush()
+        if on("pip") && playing {
+            // có thể vừa bật cửa sổ nổi → hỏi lại trang cho chắc rồi mới chuyển qua trình phát iOS
+            let app = UIApplication.shared
+            var task = UIBackgroundTaskIdentifier.invalid
+            task = app.beginBackgroundTask { app.endBackgroundTask(task) }
+            pw().evaluateJavaScript("window.__vtaHand?__vtaHand():''") { [weak self] r, _ in
+                defer { app.endBackgroundTask(task) }
+                guard let self = self, self.isBg else { return }
+                if let s = r as? String, let data = s.data(using: .utf8),
+                   let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { self.hand = o; self.handAt = Date() }
+                if !self.handOff() { self.keepWebPlaying() }
+            }
+            return
+        }
+        if handOff() { return }
+        keepWebPlaying()
+    }
+
+    /// Không chuyển được (cửa sổ nổi, không có link HLS…) → giữ trang tự phát tiếp như cũ.
+    private func keepWebPlaying() {
         js("window.__vtaBg&&__vtaBg(true,\(playing))")
         js("window.__vtaLow&&__vtaLow(true)")
         if mini != nil { web.evaluateJavaScript("window.__vtaBg&&__vtaBg(true,false)", completionHandler: nil) }
     }
 
     @objc private func toFg() {
+        if BgPlayer.shared.active {
+            // về lại app: trả video cho trang, tua tới đúng chỗ vừa nghe
+            let was = BgPlayer.shared.isPlaying
+            let t = BgPlayer.shared.stop()
+            isBg = false
+            js("window.__vtaResumeAt&&__vtaResumeAt(\(t),\(was))")
+            playing = was; updateNowPlaying()
+            lu?.start()
+            return
+        }
         if isBg {
             isBg = false
             // trang trong ô nhỏ vẫn giữ chế độ nền (không bị trang tự dừng), chỉ trang chính trở lại bình thường
@@ -358,15 +397,55 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         lu?.start()
     }
 
+    /// Ra nền lúc đang phát (không phải cửa sổ nổi): dừng video trong trang, phát tiếp bằng AVPlayer.
+    private func handOff() -> Bool {
+        guard let h = hand, Date().timeIntervalSince(handAt) < 8,
+              (h["playing"] as? NSNumber)?.boolValue == true, (h["pip"] as? NSNumber)?.boolValue != true,
+              let s = h["hls"] as? String, let url = URL(string: s), url.scheme == "https" else { return false }
+        hand = nil
+        let t = (h["t"] as? NSNumber)?.doubleValue ?? 0
+        let rate = (h["rate"] as? NSNumber)?.floatValue ?? 1
+        let low = (d.string(forKey: "low") ?? "cell")
+        js("window.__vtaPause&&__vtaPause()")
+        let bp = BgPlayer.shared
+        bp.loop = (h["loop"] as? NSNumber)?.boolValue ?? false
+        bp.onEnd = { [weak self] in
+            // hết video lúc đang ở nền: dừng (mở app lại sẽ thấy cuối video)
+            self?.playing = false; self?.updateNowPlaying()
+        }
+        bp.start(url: url, at: t, rate: rate, lowData: low == "always" || (low == "cell" && cell))
+        nowTitle = h["title"] as? String ?? nowTitle
+        playing = true
+        updateNowPlaying()
+        return true
+    }
+
     private func setupRemote() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { _ in PlayerHub.run("window.__vtaPlay&&__vtaPlay()"); return .success }
-        c.pauseCommand.addTarget { _ in PlayerHub.run("window.__vtaPause&&__vtaPause()"); return .success }
-        c.togglePlayPauseCommand.addTarget { _ in PlayerHub.run("window.__vtaToggle&&__vtaToggle()"); return .success }
+        let bp = BgPlayer.shared
+        c.playCommand.addTarget { [weak self] _ in
+            if bp.active { bp.play(); self?.playing = true; self?.updateNowPlaying() } else { PlayerHub.run("window.__vtaPlay&&__vtaPlay()") }
+            return .success
+        }
+        c.pauseCommand.addTarget { [weak self] _ in
+            if bp.active { bp.pause(); self?.playing = false; self?.updateNowPlaying() } else { PlayerHub.run("window.__vtaPause&&__vtaPause()") }
+            return .success
+        }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            if bp.active { if bp.isPlaying { bp.pause() } else { bp.play() }; self?.playing = bp.isPlaying; self?.updateNowPlaying() }
+            else { PlayerHub.run("window.__vtaToggle&&__vtaToggle()") }
+            return .success
+        }
         c.skipForwardCommand.preferredIntervals = [10]
         c.skipBackwardCommand.preferredIntervals = [10]
-        c.skipForwardCommand.addTarget { _ in PlayerHub.run("window.__vtaSeek&&__vtaSeek(10)"); return .success }
-        c.skipBackwardCommand.addTarget { _ in PlayerHub.run("window.__vtaSeek&&__vtaSeek(-10)"); return .success }
+        c.skipForwardCommand.addTarget { [weak self] _ in
+            if bp.active { bp.seek(10); self?.updateNowPlaying() } else { PlayerHub.run("window.__vtaSeek&&__vtaSeek(10)") }
+            return .success
+        }
+        c.skipBackwardCommand.addTarget { [weak self] _ in
+            if bp.active { bp.seek(-10); self?.updateNowPlaying() } else { PlayerHub.run("window.__vtaSeek&&__vtaSeek(-10)") }
+            return .success
+        }
     }
 
     /// Trình duyệt AK báo đang phát gì (màn hình khoá).
@@ -376,6 +455,10 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
         var info: [String: Any] = [MPMediaItemPropertyTitle: nowTitle.isEmpty ? "HuskyTube" : nowTitle,
                                    MPMediaItemPropertyArtist: "HuskyTube",
                                    MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+        if BgPlayer.shared.active {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = BgPlayer.shared.time
+            if BgPlayer.shared.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = BgPlayer.shared.duration }
+        }
         if let img = UIImage(named: "AppIcon") ?? UIImage(named: "AppIcon60x60") {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         }
@@ -457,8 +540,20 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
 
     private func qualityMenu() {
         sheet("Chất lượng video mặc định", qNames.enumerated().map { (i, n) in
-            (n, { self.d.set(self.qKeys[i], forKey: "q"); self.pushCfg(true); self.toast(i == 0 ? "Mạng yếu sẽ tự hạ chất lượng" : "Đã chọn \(n)") })
+            (n, { self.d.set(self.qKeys[i], forKey: "q"); self.pushCfg(true); self.reloadAtTime(); self.toast(i == 0 ? "Mạng yếu sẽ tự hạ chất lượng" : "Đã chọn \(n)") })
         })
+    }
+
+    /// iPhone: chất lượng chỉ đổi được khi tải lại video → tải lại đúng giây đang xem.
+    private func reloadAtTime() {
+        let w = pw()
+        w.evaluateJavaScript("window.__vtaCastInfo?__vtaCastInfo():''") { r, _ in
+            guard let s = r as? String, let data = s.data(using: .utf8), let a = (try? JSONSerialization.jsonObject(with: data)) as? [Any],
+                  let id = a.first as? String, id.count == 11 else { return }
+            let t = (a.count > 1 ? (a[1] as? NSNumber)?.intValue : 0) ?? 0
+            w.evaluateJavaScript("try{sessionStorage.removeItem('vtaNoCap')}catch(e){}", completionHandler: nil)
+            if let u = URL(string: "https://m.youtube.com/watch?v=\(id)&t=\(t)s") { w.load(URLRequest(url: u)) }
+        }
     }
 
     private func speedMenu(now: Bool) {
@@ -520,7 +615,8 @@ final class MainVC: UIViewController, WKScriptMessageHandler, WKUIDelegate, WKNa
                 else {
                     self.sleepAt = Date().addingTimeInterval(Double(m) * 60)
                     self.sleepTimer = Timer.scheduledTimer(withTimeInterval: Double(m) * 60, repeats: false) { [weak self] _ in
-                        self?.sleepAt = nil; self?.js("window.__vtaPause&&__vtaPause()"); self?.toast("Hết giờ hẹn — đã dừng nhạc")
+                        self?.sleepAt = nil; self?.js("window.__vtaPause&&__vtaPause()"); BgPlayer.shared.pause()
+                        self?.playing = false; self?.updateNowPlaying(); self?.toast("Hết giờ hẹn — đã dừng nhạc")
                     }
                     self.toast("Sẽ tắt nhạc sau \(m) phút")
                 }

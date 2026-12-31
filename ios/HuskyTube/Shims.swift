@@ -6,6 +6,7 @@ enum Shims {
     static let vta = #"""
 (function () {
   if (window.VTA) return;
+  window.__vtaIOS = true;
   function post(m, a) { try { window.webkit.messageHandlers.vta.postMessage({ m: m, a: a || [] }); } catch (e) {} }
   function call(m, a) { try { var r = window.prompt('__vta__', JSON.stringify({ m: m, a: a || [] })); return r == null ? '' : r; } catch (e) { return ''; } }
   window.VTA = {
@@ -78,6 +79,11 @@ enum Shims {
 """#
 
     static let changelog = """
+Bản iPhone 1.2
+• Chỉnh được chất lượng video (240p, 360p, 480p, 720p, 1080p, cao nhất) trong Bánh răng → Chất lượng video. Trước đây iPhone chỉ chạy tự động.
+• Tắt màn hình hoặc thoát ra ngoài vẫn nghe: app chuyển qua trình phát của iOS, phát tiếp đúng chỗ đang nghe. Mở app lại thì video tiếp tục ngay chỗ đó. Điều khiển được ở màn hình khoá và tai nghe.
+• Đang dùng 4G thì lúc tắt màn hình tự chọn luồng nhẹ cho đỡ tốn data.
+
 Bản iPhone 1.1
 • Thêm trình duyệt xem phim AK như bản Android: chặn quảng cáo, popup, tự nhảy web bậy; trang chủ ghim web phim; dấu trang ☆; chế độ máy tính; xoá lịch sử web phim. Mở bằng chữ AK cạnh logo YouTube hoặc Bánh răng → Mở AK. Link ngoài YouTube cũng mở trong AK.
 • Ô video nhỏ trong app: bấm ⌄ trên video (hoặc ⋯ → Thu nhỏ video) để lướt tiếp; chạm ô nhỏ để mở lớn, kéo để dời, có nút ⏯ ⧉ ✕.

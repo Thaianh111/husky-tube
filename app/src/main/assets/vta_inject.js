@@ -61,9 +61,26 @@
   var AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams', 'adBreakParams'];
   // Ghi lại tên video / kênh / mã kênh lấy từ dữ liệu trang (dùng cho lịch sử, theo dõi kênh, chặn kênh)
   var DET = {}, lastChan = null;
+  // Bản iPhone: YouTube phát bằng HLS nên không chọn chất lượng trong trang được.
+  // Thay link danh sách chất lượng bằng vtahls://… để app lọc bớt, chỉ giữ mức đã chọn.
+  function capH() {
+    try { if (sessionStorage.getItem('vtaNoCap')) return 0; } catch (e) {}
+    var q = C.quality;
+    var m = { saver: 240, '360': 360, '480': 480, '720': 720, '1080': 1080, max: 99999 };
+    if (m[q]) return m[q];
+    return C.net === 'bad' ? 240 : C.net === 'weak' ? 360 : 0;
+  }
   function grab(o) {
     var d = o.videoDetails;
     if (d && d.videoId) DET[d.videoId] = { title: d.title || '', author: d.author || '', ch: d.channelId || '' };
+    var sd = o.streamingData;
+    if (d && d.videoId && sd && sd.hlsManifestUrl && !/^vtahls:/.test(sd.hlsManifestUrl)) {
+      DET[d.videoId].hls = sd.hlsManifestUrl;
+      if (window.__vtaIOS) {
+        var h = capH();
+        if (h) sd.hlsManifestUrl = 'vtahls://m/?h=' + h + '&u=' + encodeURIComponent(sd.hlsManifestUrl);
+      }
+    }
     var m = o.metadata && o.metadata.channelMetadataRenderer;
     if (m && m.externalId) lastChan = { id: m.externalId, name: m.title || '' };
   }
@@ -629,6 +646,28 @@
   window.__vtaGain = function (g) { C.gain = g; setGain(g); };
   window.__vtaRate = function (r) { var v = document.querySelector('video'); if (v) v.playbackRate = r; };
   window.__vtaStopEnd = function (on) { stopEnd = !!on; };
+  // Bản iPhone: chuyển qua trình phát của iOS khi ra nền (iOS tự dừng video trong trang web)
+  window.__vtaHand = function () {
+    var v = document.querySelector('video'), id = location.pathname === '/watch' ? videoId() : '', inf = info(id);
+    var pip = !!(document.pictureInPictureElement || (v && v.webkitPresentationMode === 'picture-in-picture'));
+    return JSON.stringify({ id: id, t: v ? v.currentTime : 0, playing: !!(v && !v.paused && !v.ended), pip: pip,
+      hls: (DET[id] && DET[id].hls) || '', title: inf.title, author: inf.author, loop: loopOn, rate: v ? v.playbackRate : 1 });
+  };
+  window.__vtaResumeAt = function (t, play2) {
+    var v = document.querySelector('video');
+    if (!v) return;
+    if (t > 0) v.currentTime = t;
+    if (play2) window.__vtaPlay(); else { want = false; rawPause.call(v); }
+  };
+  // lọc chất lượng không chạy được trên máy này → tắt lọc, tải lại trang
+  document.addEventListener('error', function (e) {
+    var v = e.target;
+    if (!window.__vtaIOS || !v || v.tagName !== 'VIDEO' || !/^vtahls:/.test(v.currentSrc || v.src || '')) return;
+    try { sessionStorage.setItem('vtaNoCap', '1'); } catch (x) {}
+    note('lọc chất lượng lỗi, tắt lọc');
+    try { VTA.toast('Máy không cho chỉnh chất lượng, để tự động'); } catch (x) {}
+    location.reload();
+  }, true);
   window.__vtaCastInfo = function () {
     var v = document.querySelector('video');
     return JSON.stringify([videoId(), v ? Math.floor(v.currentTime) : 0]);
