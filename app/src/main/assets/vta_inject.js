@@ -1,4 +1,4 @@
-// HuskyTube v1.9 — VTA Studio (Võ Thái Anh)
+// HuskyTube v2.0 — VTA Studio (Võ Thái Anh)
 // Chạy trước khi trang YouTube tải: chặn quảng cáo, giữ phát khi tắt màn hình,
 // dọn giao diện cho giống app gốc, bỏ qua đoạn tài trợ, báo vị trí video cho cử chỉ vuốt.
 (function () {
@@ -565,7 +565,9 @@
   setInterval(function () {
     var n = tickN++;
     var list = [tickReport, tickAds, tickSponsor, tickQuality];
-    if (n % 3 === 0) list.push(tidyUi, tickDislike, tickSubs);
+    if (n % 3 === 0) list.push(tickDislike, tickSubs);
+    // thanh trên cùng đã gắn nút rồi thì 3 giây mới kiểm tra lại một lần cho nhẹ
+    if (n % (headerState ? 10 : 3) === 0) list.push(tidyUi);
     if (n % 5 === 0) list.push(tickBlock);
     list.forEach(function (f) {
       try { f(); } catch (e) { console.warn('VTA ' + f.name + ': ' + e); }

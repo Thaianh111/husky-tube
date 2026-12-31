@@ -50,7 +50,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * HuskyTube v1.9 — VTA Studio (Võ Thái Anh)
+ * HuskyTube v2.0 — VTA Studio (Võ Thái Anh)
  * YouTube không quảng cáo, nghe khi tắt màn hình, trình phát thu nhỏ trong app, cửa sổ nổi,
  * vuốt chỉnh sáng/âm lượng/tua, chuyển qua trình duyệt AK, chiếu lên tivi, tự giảm chất lượng khi mạng yếu.
  */
@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     @Volatile private var bgNow = false            // app đang ở nền / cửa sổ nổi / tắt màn hình
     @Volatile private var cell = false             // đang dùng 4G
     private var sleepEnd = false                   // hẹn tắt khi hết video
+    private var lu: LuPet? = null                  // Lu chạy chơi trong app (game Lu Troll)
     private lateinit var chip: TextView            // nút AK dự phòng nếu không gắn được vào thanh YouTube
     private lateinit var gestures: GestureHelper
     private lateinit var prefs: SharedPreferences
@@ -102,7 +103,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val HOME = "https://m.youtube.com/"
-        const val VERSION = "1.9"
+        const val VERSION = "2.0"
 
         private val BLOCK_HOSTS = listOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -117,6 +118,12 @@ class MainActivity : Activity() {
 
         /** Ghi lại từng bản cập nhật — hiện trong Bánh răng → "Có gì mới". */
         val CHANGELOG = """
+Bản 2.0
+• Lu (chó vàng trong game Lu Troll) vào ở trong app: đi dạo, chạy vòng vòng, nhảy, đứng yên thì gãi đầu, ngó nghiêng, giơ chân đái y như trong game.
+• Chạm Lu: nhảy. Kéo Lu: xách lên, thả ra rơi xuống. Giữ lâu: ẩn Lu.
+• Bật / tắt Lu: Bánh răng → "Lu chạy chơi trong app". Xem video toàn màn hình hoặc cửa sổ nổi thì Lu tự trốn.
+• Mượt hơn: lịch sử xem ghi xuống máy ít lần hơn, trang YouTube mở nhanh hơn chút, trình phát ít bị máy tắt khi nghe nền, phần dò giao diện chạy thưa hơn.
+
 Bản 1.9
 • Nút ⋯ trên video: lặp lại video, lặp một đoạn A–B, tăng âm lượng tới 300%, đổi tốc độ, thêm vào hàng chờ / danh sách phát, theo dõi hoặc chặn kênh, chia sẻ link sạch, khoá cảm ứng.
 • Thư viện riêng (Bánh răng → Thư viện), không cần đăng nhập: video mới của kênh theo dõi, hàng chờ, danh sách phát, lịch sử xem, danh sách chặn.
@@ -178,6 +185,8 @@ Bản 1.5
 
         miniBox = buildMiniBox()
         root.addView(miniBox)
+
+        if (prefs.getBoolean("lu", true)) addLu()
 
         chip = TextView(this).apply {
             text = "AK"
@@ -272,7 +281,11 @@ Bản 1.5
             useWideViewPort = true
             setSupportZoom(false)
             builtInZoomControls = false
+            // bỏ bước kiểm tra Safe Browsing mỗi lần mở trang YouTube → vào trang nhanh hơn chút
+            if (Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = false
         }
+        // giữ trình phát ưu tiên cao kể cả khi ở nền → đỡ bị máy giết khi tắt màn hình nghe nhạc
+        if (Build.VERSION.SDK_INT >= 26) w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         w.isLongClickable = false
         w.setOnLongClickListener { true }
         w.isHapticFeedbackEnabled = false
@@ -324,6 +337,7 @@ Bản 1.5
                 minBtn.visibility = View.GONE
                 castBtn.visibility = View.GONE
                 moreBtn.visibility = View.GONE
+                lu?.let { it.visibility = View.GONE; it.stop() }
                 requestedOrientation = if (videoH > videoW) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 hideBars(true)
@@ -337,6 +351,7 @@ Bản 1.5
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 hideBars(false)
                 updateMinBtn()
+                updateLu()
             }
         }
         w.webChromeClient = cc
@@ -477,6 +492,37 @@ Bản 1.5
         } else if (mini != null) placeMini()
     }
 
+    // ----- Lu: chỉ hiện khi đang lướt bình thường (không che video toàn màn hình / cửa sổ nổi)
+    private fun addLu() {
+        if (lu != null) return
+        val p = LuPet(this) {
+            dlg().setTitle("🐶 Lu").setItems(arrayOf("Cho Lu chạy vòng vòng", "Ẩn Lu (bật lại trong bánh răng)")) { _, w ->
+                if (w == 1) setLuOn(false) else lu?.zoomies()
+            }.show()
+        }
+        root.addView(p, root.indexOfChild(miniBox).coerceAtLeast(0))
+        lu = p
+        updateLu()
+    }
+
+    private fun setLuOn(on: Boolean) {
+        prefs.edit().putBoolean("lu", on).apply()
+        if (on) { addLu(); toast("Lu ra chơi nè 🐶") }
+        else { lu?.let { it.stop(); root.removeView(it) }; lu = null; toast("Đã cất Lu. Bật lại trong bánh răng") }
+    }
+
+    private fun updateLu() {
+        val p = lu ?: return
+        val show = fullView == null && !fakeFull && !inPip && !stopped && !isFinishing
+        p.visibility = if (show) View.VISIBLE else View.GONE
+        if (show && hasWindowFocus()) p.start() else if (!show) p.stop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) updateLu() else lu?.stop()     // có hộp thoại / kéo thanh thông báo xuống thì Lu nghỉ
+    }
+
     private fun raise() {
         miniBox.bringToFront(); chip.bringToFront(); minBtn.bringToFront(); castBtn.bringToFront(); moreBtn.bringToFront(); gestures.bringToFront(); lockBtn.bringToFront()
     }
@@ -550,6 +596,7 @@ Bản 1.5
         super.onResume()
         ev("resume")
         bgNow = false
+        updateLu()
         if (!inPip) { unfreeze(web); if (mini == null) setBg(web, false) }
         web.onResume(); web.resumeTimers()
         Player.startService(this)
@@ -561,6 +608,8 @@ Bản 1.5
         super.onPause()
         ev("pause playing=$playing pip=$inPip")
         bgNow = true
+        lu?.stop()
+        Store.flush()                                  // ghi lịch sử xuống máy lúc rời app
         // Chạy trước khi cửa sổ nhỏ lại, nên trang giữ được kích thước cũ. onResume sẽ trả về bình thường.
         if (!inPip && fullView == null) { freeze(web); mini?.let { freeze(it) } }
         setBg(pw(), true)
@@ -569,6 +618,7 @@ Bản 1.5
 
     override fun onStart() {
         super.onStart(); stopped = false
+        updateLu()
         pw().evaluateJavascript("window.__vtaLow&&__vtaLow(false)", null)
     }
 
@@ -629,6 +679,7 @@ Bản 1.5
 
     private fun setFakeFull(on: Boolean) {
         fakeFull = on
+        updateLu()
         web.evaluateJavascript("window.__vtaBig&&__vtaBig($on,false)", null)
         hideBars(on)
         updateMinBtn()
@@ -678,6 +729,7 @@ Bản 1.5
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+        updateLu()
         updateMinBtn()
         gestures.hud.visibility = View.GONE
         chip.visibility = View.GONE
@@ -762,6 +814,7 @@ Bản 1.5
             item("💬  Phụ đề tiếng Việt: $subsName") { subsMenu() },
             item("↩️  Xem tiếp chỗ đang dở: ${sw("resume")}") { flip("resume") },
             item("👎  Hiện số lượt không thích: ${sw("dislike")}") { flip("dislike") },
+            item("🐶  Lu chạy chơi trong app: ${sw("lu")}") { setLuOn(!prefs.getBoolean("lu", true)) },
             item("🌗  Giao diện: ${ThemeUtil.label(this)}") { ThemeUtil.pick(this) },
             item("🪟  Cửa sổ nổi ngay") { if (!enterPip()) toast("Mở một video trước đã nhé") },
             item("🏠  Tự cửa sổ nổi khi về màn hình chính: ${sw("pip")}") { flip("pip"); updatePip() },

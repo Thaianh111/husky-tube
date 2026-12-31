@@ -119,6 +119,18 @@ object Store {
     }
 
     // ------------------------------------------------------------ lịch sử + xem tiếp
+    private var histDirty = false
+    private var lastFlush = 0L
+
+    /** Ghi lịch sử xuống máy (gọi khi rời app). */
+    @Synchronized
+    fun flush() {
+        if (!histDirty) return
+        histDirty = false; lastFlush = System.currentTimeMillis()
+        p?.edit()?.putString("history", arr("history").toString())?.apply()
+    }
+
+    /** Cập nhật lịch sử trong bộ nhớ; chỉ ghi xuống máy mỗi phút một lần cho nhẹ. */
     @Synchronized
     fun progress(v: JSONObject) {
         val a = arr("history")
@@ -129,7 +141,9 @@ object Store {
             val o = a.optJSONObject(i) ?: continue
             if (o.optString("id") != id) n.put(o)
         }
-        save("history", n)
+        cache["history"] = n
+        histDirty = true
+        if (System.currentTimeMillis() - lastFlush > 60_000) flush()
     }
 
     /** Giây đã xem lần trước (0 nếu chưa xem hoặc đã xem gần hết). */
