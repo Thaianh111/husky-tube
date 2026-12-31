@@ -1,0 +1,41 @@
+name: HuskyTube
+options:
+  bundleIdPrefix: com.vtastudio
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+targets:
+  HuskyTube:
+    type: application
+    platform: iOS
+    sources:
+      - path: HuskyTube
+      - path: ../app/src/main/assets/vta_inject.js
+        buildPhase: resources
+      - path: ../app/src/main/assets/library.html
+        buildPhase: resources
+      - path: ../app/src/main/assets/lu-anim.png
+        buildPhase: resources
+    info:
+      path: HuskyTube/Info.plist
+      properties:
+        CFBundleDisplayName: HuskyTube
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "HuskyTube tìm tivi cùng Wi-Fi để chiếu video."
+        UIApplicationSupportsIndirectInputEvents: true

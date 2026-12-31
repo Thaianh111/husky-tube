@@ -184,7 +184,7 @@
       var t = (n.textContent || '').trim();
       if (t && t.length < 30 && OPEN_APP.test(t)) (n.closest('ytm-button-renderer') || n).style.display = 'none';
     }
-    var ok = !!document.getElementById('vta-webak');
+    var ok = !!document.getElementById('vta-menu');
     if (!ok) {
       var logo = findLogo();
       if (logo && logo.parentNode) {
@@ -198,7 +198,7 @@
         g.appendChild(gearIcon());
         g.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); try { VTA.openMenu(); } catch (x) {} }, true);
         logo.parentNode.insertBefore(g, logo.nextSibling);
-        logo.parentNode.insertBefore(w, logo.nextSibling);
+        if (!C.noak) logo.parentNode.insertBefore(w, logo.nextSibling);   // bản iPhone chưa có AK
         ok = true;
       }
     }

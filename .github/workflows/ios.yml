@@ -1,0 +1,54 @@
+name: Build IPA (iPhone)
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'app/src/main/assets/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cài XcodeGen + ldid
+        run: brew install xcodegen ldid
+      - name: Tạo project
+        run: cd ios && xcodegen generate
+      - name: Build (không ký)
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild -project HuskyTube.xcodeproj -scheme HuskyTube -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            SYMROOT=$PWD/build build 2>&1 | tee build.log | grep -E 'error:|warning: unre|BUILD' || true
+          test -d build/Release-iphoneos/HuskyTube.app
+      - name: Đóng gói IPA (ký giả cho TrollStore)
+        run: |
+          cd ios
+          VER=$(grep -m1 'MARKETING_VERSION' project.yml | grep -oE '[0-9.]+')
+          echo "VER=$VER" >> $GITHUB_ENV
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/HuskyTube.app Payload/
+          ldid -SHuskyTube/HuskyTube.entitlements Payload/HuskyTube.app/HuskyTube
+          zip -qry HuskyTube-iOS-v$VER.ipa Payload
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v${{ env.VER }}
+          name: HuskyTube iPhone bản ${{ env.VER }}
+          body: "Bản iPhone. Cài bằng TrollStore (iOS 14–16.6.1, 17.0). © VTA Studio — Võ Thái Anh"
+          files: ios/HuskyTube-iOS-v${{ env.VER }}.ipa
+          make_latest: false
+      - name: Lỗi thì đẩy nhật ký build lên nhánh ios-log để sửa
+        if: failure()
+        run: |
+          cd ios
+          [ -f build.log ] || echo "không có build.log" > build.log
+          grep -E 'error:' -A3 -B2 build.log | head -400 > errors.txt || true
+          tail -150 build.log > tail.txt
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git checkout --orphan ios-log
+          git rm -rq --cached . || true
+          git add -f errors.txt tail.txt
+          git commit -qm "nhật ký build iOS $GITHUB_SHA"
+          git push -f origin ios-log
