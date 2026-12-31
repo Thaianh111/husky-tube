@@ -8,7 +8,7 @@ permissions:
   contents: write
 jobs:
   ios:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Cài XcodeGen + ldid
